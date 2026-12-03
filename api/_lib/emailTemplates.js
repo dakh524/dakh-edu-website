@@ -373,6 +373,7 @@ export function getProjectSubmissionReminderEmailHtml({
 export function getCertificateDeliveryEmailHtml({
   fullName,
   internNumber,
+  certificateId,
   domain,
   certificateLink
 }) {
@@ -392,15 +393,15 @@ export function getCertificateDeliveryEmailHtml({
           
           <!-- Header -->
           <tr>
-            <td style="background:linear-gradient(135deg, #7c3aed 0%, #4338ca 100%);padding:35px 30px;text-align:center;">
+            <td style="background:linear-gradient(135deg, #620866 0%, #ea580c 100%);padding:35px 30px;text-align:center;">
               <span style="background:rgba(255,255,255,0.2);color:#ffffff;font-size:11px;font-weight:700;padding:4px 12px;border-radius:20px;text-transform:uppercase;letter-spacing:1px;display:inline-block;margin-bottom:10px;">
                 Verified Credential Issued
               </span>
               <h1 style="color:#ffffff;font-size:22px;font-weight:800;letter-spacing:1px;margin:0 0 6px 0;text-transform:uppercase;">
                 DAKH EDU SOLUTIONS
               </h1>
-              <p style="color:#e0e7ff;font-size:14px;font-weight:600;margin:0;">
-                Internship Completion Certificate
+              <p style="color:#fef3c7;font-size:14px;font-weight:600;margin:0;">
+                Official Internship Completion Certificate
               </p>
             </td>
           </tr>
@@ -413,24 +414,42 @@ export function getCertificateDeliveryEmailHtml({
               </p>
 
               <p style="font-size:15px;line-height:1.6;color:#334155;margin:0 0 16px 0;">
-                Congratulations on completing your internship with <strong>DAKH EDU SOLUTIONS</strong>!
+                Congratulations on completing your <strong>${domain || 'Internship'}</strong> program with <strong>DAKH EDU SOLUTIONS</strong>!
               </p>
 
               <p style="font-size:15px;line-height:1.6;color:#334155;margin:0 0 20px 0;">
-                Your <strong>Internship Completion Certificate</strong> has been issued and is attached to this email as a PDF.
+                Your official 2-page <strong>Internship Completion Certificate &amp; Project Verification Annexure</strong> has been issued and is attached to this email as a PDF.
               </p>
 
+              ${(certificateId || internNumber) ? `
+              <!-- Credential Details Box -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#faf5ff;border:1px solid #e9d5ff;border-left:4px solid #620866;border-radius:8px;padding:16px 20px;margin-bottom:24px;">
+                <tr>
+                  <td>
+                    <p style="font-size:13px;line-height:1.8;color:#334155;margin:0;">
+                      ${certificateId ? `<strong>Certificate ID:</strong> <span style="font-family:monospace;font-weight:700;color:#620866;">${certificateId}</span><br>` : ''}
+                      ${internNumber ? `<strong>Intern ID:</strong> <span style="font-family:monospace;font-weight:700;color:#475569;">${internNumber}</span>` : ''}
+                    </p>
+                  </td>
+                </tr>
+              </table>
+              ` : ''}
+
               ${certificateLink ? `
-              <!-- Certificate Online Link -->
+              <!-- Certificate Online Verification Link -->
               <div style="text-align:center;margin:28px 0;">
-                <a href="${certificateLink}" style="background:#7c3aed;color:#ffffff;text-decoration:none;font-weight:700;font-size:15px;padding:14px 32px;border-radius:10px;display:inline-block;box-shadow:0 4px 12px rgba(124,58,237,0.3);">
-                  View & Download Verified Certificate Online →
+                <a href="${certificateLink}" style="background:#620866;color:#ffffff;text-decoration:none;font-weight:700;font-size:15px;padding:14px 32px;border-radius:10px;display:inline-block;box-shadow:0 4px 12px rgba(98,8,102,0.3);">
+                  Verify Certificate Online →
                 </a>
               </div>
               ` : ''}
 
               <p style="font-size:14px;line-height:1.6;color:#475569;margin:0 0 20px 0;">
-                If you have trouble opening the attachment or need a correction, please contact us at <a href="mailto:dakhedusolutions@gmail.com" style="color:#7c3aed;text-decoration:none;font-weight:600;">dakhedusolutions@gmail.com</a>.
+                Anyone can verify your certificate anytime by scanning the QR code on Page 2 or visiting <a href="https://www.dakhedusolutions.in/verify" style="color:#620866;text-decoration:none;font-weight:600;">www.dakhedusolutions.in/verify</a>.
+              </p>
+
+              <p style="font-size:14px;line-height:1.6;color:#475569;margin:0 0 20px 0;">
+                If you have trouble opening the attachment or need a correction, please contact us at <a href="mailto:dakhedusolutions@gmail.com" style="color:#620866;text-decoration:none;font-weight:600;">dakhedusolutions@gmail.com</a>.
               </p>
 
               <p style="font-size:15px;line-height:1.6;color:#334155;margin:0 0 24px 0;">
@@ -455,7 +474,7 @@ export function getCertificateDeliveryEmailHtml({
           <tr>
             <td style="background:#f8fafc;padding:20px;text-align:center;border-top:1px solid #e2e8f0;font-size:12px;color:#94a3b8;">
               © ${new Date().getFullYear()} DAKH EDU SOLUTIONS. All rights reserved.<br>
-              Chennai, Tamil Nadu, India | <a href="https://dakhedusolutions.in" style="color:#7c3aed;text-decoration:none;">dakhedusolutions.in</a>
+              Chennai, Tamil Nadu, India | <a href="https://dakhedusolutions.in" style="color:#620866;text-decoration:none;">dakhedusolutions.in</a>
             </td>
           </tr>
 

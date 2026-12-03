@@ -7,7 +7,7 @@
     "dev": "vite",
     "vercel:dev": "vercel dev --listen 3000",
     "build": "vite build",
-    "test": "node test/date-utils.test.js && node test/api-schedule.test.js && node test/registration-ack.test.js && node test/dedup.test.js && node test/offer-letter.test.js && node test/recruitment-engine.test.js",
+    "test": "node test/date-utils.test.js && node test/api-schedule.test.js && node test/registration-ack.test.js && node test/dedup.test.js && node test/offer-letter.test.js && node test/recruitment-engine.test.js && node test/certificate-system.test.js",
     "lint": "eslint .",
     "preview": "vite preview"
   },
@@ -26,6 +26,7 @@
     "jspdf": "^4.2.1",
     "lucide-react": "^1.21.0",
     "pdf-lib": "^1.17.1",
+    "qrcode": "^1.5.4",
     "react": "^19.2.6",
     "react-countup": "^6.5.3",
     "react-dom": "^19.2.6",

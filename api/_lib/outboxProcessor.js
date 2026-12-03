@@ -7,6 +7,7 @@ import {
   getCertificateDeliveryEmailHtml
 } from './emailTemplates.js';
 import { generateOfferLetterPdf } from './pdfGenerator.js';
+import { generateCertificatePdf } from './certificatePdfGenerator.js';
 
 /**
  * Direct Internal Dispatcher
@@ -224,25 +225,54 @@ export async function processOutboxJobsInternal(limit = 10) {
 
       } else if (job.event_type === 'CERTIFICATE_DISPATCH') {
         console.log(`[Email Dispatch] Processing Stage 4 CERTIFICATE_DISPATCH for job ${job.id}`);
-        const html = getCertificateDeliveryEmailHtml({
-          fullName: payload.fullName,
-          internNumber: payload.internNumber,
-          domain: payload.domain,
-          certificateLink: payload.certificateLink
-        });
 
+        let resolvedCertificateLink = payload.certificateLink || '';
+        let resolvedCertificateId = null;
         const attachments = [];
+
         if (payload.pdfBase64) {
           const safeName = (payload.fullName || 'Student').replace(/[^a-zA-Z0-9]/g, '_');
           attachments.push({
             filename: `DAKH_Certificate_${safeName}.pdf`,
             content: payload.pdfBase64
           });
+        } else {
+          // Dynamically generate Official 2-Page Certificate PDF + Signed Verification QR Code
+          const certResult = await generateCertificatePdf({
+            fullName: payload.fullName,
+            internNumber: payload.internNumber,
+            college: payload.college || 'Verified Institution',
+            domain: payload.domain,
+            mode: payload.mode || 'Online',
+            internshipDuration: payload.internshipDuration || (payload.startDate && payload.endDate ? `${payload.startDate} to ${payload.endDate}` : '30 Days'),
+            startDate: payload.startDate || null,
+            endDate: payload.endDate || null,
+            projectTitle: payload.projectTitle || `${payload.domain || 'Internship'} Capstone Project`,
+            issueDate: new Date(),
+            registrationId: job.registration_id || null
+          });
+
+          resolvedCertificateId = certResult.certificateId;
+          resolvedCertificateLink = certResult.verificationUrl;
+
+          const safeName = (payload.fullName || 'Student').replace(/[^a-zA-Z0-9]/g, '_');
+          attachments.push({
+            filename: `DAKH_Certificate_${safeName}.pdf`,
+            content: certResult.pdfBuffer.toString('base64')
+          });
         }
+
+        const html = getCertificateDeliveryEmailHtml({
+          fullName: payload.fullName,
+          internNumber: payload.internNumber,
+          certificateId: resolvedCertificateId,
+          domain: payload.domain,
+          certificateLink: resolvedCertificateLink
+        });
 
         const emailResult = await sendEmailWithRetry({
           to: payload.email,
-          subject: `🎉 Internship Completion Certificate – DAKH EDU SOLUTIONS`,
+          subject: `🎉 Official Internship Completion Certificate – DAKH EDU SOLUTIONS`,
           html,
           attachments,
           idempotencyKey: `cert-${job.id}`

@@ -39,7 +39,7 @@ export default async function handler(req, res) {
       return res.status(403).json({ success: false, error: `Forbidden: Admin access required for user ${user?.email || 'unauthenticated'}` });
     }
 
-    const { registrationId, logId, email, fullName, eventType, certificateLink, pdfBase64 } = req.body;
+    const { registrationId, logId, email, fullName, eventType, certificateLink, pdfBase64, projectTitle } = req.body;
 
     let targetReg = null;
     let outboxJob = null;
@@ -92,11 +92,12 @@ export default async function handler(req, res) {
 
     const duration = targetReg?.internship_duration || (targetReg?.start_date && targetReg?.end_date ? `${targetReg.start_date} to ${targetReg.end_date}` : '30 Days');
 
-    // Check students table for intern number and existing password
+    // Check students table for intern number, selected project, and existing password
     let studentInternNumber = targetReg?.intern_number || outboxJob?.payload?.internNumber || null;
     let studentPassword = outboxJob?.payload?.password || null;
+    let studentProjectTitle = projectTitle || outboxJob?.payload?.projectTitle || null;
     try {
-      let sq = supabaseAdmin.from('students').select('intern_number, password');
+      let sq = supabaseAdmin.from('students').select('intern_number, password, selected_project');
       if (finalRegId) {
         sq = sq.eq('registration_id', finalRegId);
       } else if (finalEmail) {
@@ -106,6 +107,7 @@ export default async function handler(req, res) {
       if (sMatch) {
         if (sMatch.intern_number) studentInternNumber = sMatch.intern_number;
         if (sMatch.password) studentPassword = sMatch.password;
+        if (!studentProjectTitle && sMatch.selected_project) studentProjectTitle = sMatch.selected_project;
       }
     } catch (e) {
       console.warn('Could not query students in resend-email:', e.message);
@@ -127,6 +129,7 @@ export default async function handler(req, res) {
       startDate: targetReg?.start_date || outboxJob?.payload?.startDate || '',
       endDate: targetReg?.end_date || outboxJob?.payload?.endDate || '',
       dateOfApplication: targetReg?.created_at || outboxJob?.payload?.dateOfApplication || new Date().toISOString(),
+      projectTitle: studentProjectTitle || `${targetReg?.domain || 'Internship'} Capstone Project`,
       certificateLink: certificateLink || outboxJob?.payload?.certificateLink || '',
       pdfBase64: pdfBase64 || outboxJob?.payload?.pdfBase64 || null
     };

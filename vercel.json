@@ -31,7 +31,7 @@
       "destination": "/api/:path*"
     },
     {
-      "source": "/((?!api/|assets/|.*\\.[a-zA-Z0-9]+$).*)",
+      "source": "/((?!api/|assets/|@vite/|@react-refresh|@fs/|@id/|src/|node_modules/|.*\\.[a-zA-Z0-9]+$).*)",
       "destination": "/index.html"
     }
   ]

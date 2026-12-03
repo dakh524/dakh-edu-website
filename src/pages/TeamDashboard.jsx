@@ -913,17 +913,6 @@ const TeamDashboard = () => {
               Registrations
             </button>
             <button 
-              onClick={() => setActiveTab('certificates')}
-              className={`w-full flex items-center gap-3.5 px-4.5 py-3 rounded-2xl font-black text-xs transition-all duration-200 cursor-pointer relative overflow-hidden group ${
-                activeTab === 'certificates' 
-                  ? 'bg-purple-600 text-white shadow-lg shadow-purple-500/25 border border-purple-500' 
-                  : 'text-gray-400 bg-slate-900/30 hover:bg-slate-900/80 border border-slate-800/20 hover:text-slate-200'
-              }`}
-            >
-              <Award className={`w-4 h-4 transition-transform group-hover:scale-110 duration-200 ${activeTab === 'certificates' ? 'text-white' : 'text-gray-500'}`} />
-              Certificates Link
-            </button>
-            <button 
               onClick={() => setActiveTab('freelancers')}
               className={`w-full flex items-center gap-3.5 px-4.5 py-3 rounded-2xl font-black text-xs transition-all duration-200 cursor-pointer relative overflow-hidden group ${
                 activeTab === 'freelancers' 
@@ -1313,18 +1302,7 @@ const TeamDashboard = () => {
                             </span>
                           </td>
                           <td className="p-4 text-right">
-                            <div className="flex justify-end gap-2">
-                              <button 
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleQuickCertLink(reg);
-                                }}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-bold rounded-lg border border-purple-100 transition-colors cursor-pointer"
-                                title="Add Certificate Link"
-                              >
-                                <Award className="w-3.5 h-3.5" /> Link Cert
-                              </button>
-                            </div>
+                            <span className="text-[11px] font-semibold text-gray-400">Admin Only</span>
                           </td>
                         </tr>
                       ))

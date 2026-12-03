@@ -16,6 +16,7 @@ import Contact from './pages/Contact';
 import ApplyFreelancer from './pages/ApplyFreelancer';
 import ApplyInternship from './pages/ApplyInternship';
 import PrivacyPolicy from './pages/PrivacyPolicy';
+import VerifyCertificate from './pages/VerifyCertificate';
 
 // Admin Pages
 import AdminLogin from './pages/AdminLogin';
@@ -75,6 +76,8 @@ function App() {
             <Route path="/apply" element={<ApplyFreelancer />} />
             <Route path="/apply-internship" element={<ApplyInternship />} />
             <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+            <Route path="/verify" element={<VerifyCertificate />} />
+            <Route path="/verify/:id" element={<VerifyCertificate />} />
 
             
             {/* Admin Routes */}
