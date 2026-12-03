@@ -278,12 +278,46 @@ const Internship = () => {
   const [showShareInstructions, setShowShareInstructions] = useState(false);
   const [isDownloadingCert, setIsDownloadingCert] = useState(false);
 
-  const handleDownloadCertificate = () => {
+  const handleDownloadCertificate = async () => {
+    if (!certificate) return;
     setIsDownloadingCert(true);
-    setTimeout(() => {
-      window.open(certificate.certificate_link, '_blank');
+    setCertError(null);
+    try {
+      const res = await fetch('/api/intern-certificate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: certEmail.trim().toLowerCase(),
+          code: certCode.trim() || certificate.internId || certificate.certificate_code || '',
+          action: 'download'
+        })
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || 'Failed to download official certificate PDF.');
+      }
+
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const safeName = (certificate.full_name || 'Intern').replace(/[^a-zA-Z0-9]/g, '_');
+      a.download = `DAKH_Certificate_${safeName}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error('Certificate download error:', err);
+      if (certificate.legacyLink) {
+        window.open(certificate.legacyLink, '_blank');
+      } else {
+        setCertError(err.message || 'Unable to download your certificate PDF right now. Please try again.');
+      }
+    } finally {
       setIsDownloadingCert(false);
-    }, 2500); // 2.5 second animation
+    }
   };
 
   const handleCertSearch = async (e) => {
@@ -297,37 +331,27 @@ const Internship = () => {
     const cleanCode = certCode.trim();
 
     try {
-      const { data: certData, error: certErr } = await supabase
-        .from('certificates')
-        .select('*')
-        .eq('email', cleanEmail)
-        .eq('certificate_code', cleanCode)
-        .maybeSingle();
+      const res = await fetch('/api/intern-certificate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: cleanEmail,
+          code: cleanCode,
+          action: 'verify'
+        })
+      });
 
-      if (certErr) throw certErr;
+      const data = await res.json().catch(() => ({}));
 
-      if (certData) {
-        setCertificate(certData);
-      } else {
-        const { data: regData, error: regErr } = await supabase
-          .from('registrations')
-          .select('*')
-          .eq('email', cleanEmail)
-          .eq('intern_number', cleanCode)
-          .maybeSingle();
-
-        if (regErr) throw regErr;
-
-        if (regData) {
-          setRegBackup(regData);
-          setCertError("Your internship record was found, but your certificate link has not been added by the admin yet. Please check back later.");
-        } else {
-          setCertError("No matching certificate record or intern registration found. Please verify your email and code.");
-        }
+      if (!res.ok || !data.verified || !data.certificate) {
+        setCertError(data.error || 'No matching issued certificate was found. Please verify your email and Intern ID.');
+        return;
       }
+
+      setCertificate(data.certificate);
     } catch (err) {
       console.error(err);
-      setCertError("An error occurred while fetching your certificate. Please try again.");
+      setCertError('An error occurred while fetching your certificate. Please try again.');
     } finally {
       setCertLoading(false);
     }
@@ -1033,13 +1057,14 @@ const Internship = () => {
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-black text-gray-700 uppercase tracking-wider mb-2">Certificate Code / Intern No.</label>
+                      <label className="block text-xs font-black text-gray-700 uppercase tracking-wider mb-2">
+                        Certificate / Intern ID <span className="text-gray-400 font-semibold normal-case">(Optional)</span>
+                      </label>
                       <input
                         type="text"
-                        required
                         value={certCode}
                         onChange={(e) => setCertCode(e.target.value)}
-                        placeholder="DES/INT/2026/001"
+                        placeholder="DES/INT/2026/001 or DES/CERT/2026/001"
                         className="w-full px-4 py-3 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-purple-500 bg-white text-gray-950 font-medium"
                       />
                     </div>
@@ -1086,12 +1111,50 @@ const Internship = () => {
                     </div>
 
                     <div className="max-w-md mx-auto p-5 bg-white border border-slate-200 rounded-xl text-left space-y-3 text-sm text-gray-700 shadow-sm">
-                      <div className="flex justify-between"><span className="text-xs text-gray-400 font-bold uppercase">Intern Name:</span> <span className="font-bold">{certificate.full_name}</span></div>
-                      <div className="flex justify-between border-t border-slate-100 pt-2"><span className="text-xs text-gray-400 font-bold uppercase">Domain:</span> <span className="font-bold">{certificate.domain}</span></div>
-                      <div className="flex justify-between border-t border-slate-100 pt-2"><span className="text-xs text-gray-400 font-bold uppercase">Code:</span> <span className="font-bold text-purple-600 font-mono">{certificate.certificate_code}</span></div>
+                      <div className="flex justify-between gap-3"><span className="text-xs text-gray-400 font-bold uppercase shrink-0">Intern Name:</span> <span className="font-bold text-right">{certificate.full_name}</span></div>
+                      <div className="flex justify-between gap-3 border-t border-slate-100 pt-2"><span className="text-xs text-gray-400 font-bold uppercase shrink-0">Domain:</span> <span className="font-bold text-right">{certificate.domain}</span></div>
+                      {certificate.projectTitle && (
+                        <div className="flex justify-between gap-3 border-t border-slate-100 pt-2"><span className="text-xs text-gray-400 font-bold uppercase shrink-0">Project:</span> <span className="font-bold text-right">{certificate.projectTitle}</span></div>
+                      )}
+                      <div className="flex justify-between gap-3 border-t border-slate-100 pt-2"><span className="text-xs text-gray-400 font-bold uppercase shrink-0">Certificate ID:</span> <span className="font-bold text-purple-700 font-mono">{certificate.certificateId || certificate.certificate_code}</span></div>
+                      {certificate.internId && (
+                        <div className="flex justify-between gap-3 border-t border-slate-100 pt-2"><span className="text-xs text-gray-400 font-bold uppercase shrink-0">Intern ID:</span> <span className="font-bold text-slate-600 font-mono">{certificate.internId}</span></div>
+                      )}
                     </div>
 
+                    {certError && (
+                      <div className="max-w-md mx-auto p-3 bg-red-50 border border-red-100 text-red-600 rounded-xl text-xs font-semibold">
+                        {certError}
+                      </div>
+                    )}
+
                     <div className="flex justify-center gap-3 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={handleDownloadCertificate}
+                        disabled={isDownloadingCert}
+                        className="px-6 py-3 bg-gradient-to-r from-[#620866] to-orange-500 hover:from-[#4f0653] hover:to-orange-600 text-white font-black rounded-xl transition-all shadow-lg shadow-purple-700/20 hover:-translate-y-0.5 active:translate-y-0 flex items-center gap-2 cursor-pointer disabled:opacity-70"
+                      >
+                        {isDownloadingCert ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" /> Generating Certificate PDF...
+                          </>
+                        ) : (
+                          <>
+                            <Download className="w-4 h-4" /> Download Official Certificate PDF
+                          </>
+                        )}
+                      </button>
+                      {certificate.verificationUrl && (
+                        <a
+                          href={certificate.verificationUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-5 py-3 bg-purple-50 hover:bg-purple-100 text-[#620866] border border-purple-200 font-bold rounded-xl transition-colors flex items-center gap-1.5"
+                        >
+                          <Award className="w-4 h-4" /> View Verified Page ↗
+                        </a>
+                      )}
                       <button 
                         onClick={() => {
                           const imageUrl = `${import.meta.env.VITE_SUPABASE_URL}/storage/v1/object/public/badges/${certificate.domain.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-badge.png`;
@@ -1120,13 +1183,14 @@ const Internship = () => {
                         className="px-6 py-3 bg-[#0a66c2] hover:bg-[#004182] text-white font-bold rounded-xl transition-all shadow-md hover:-translate-y-0.5 active:translate-y-0 flex items-center gap-2 cursor-pointer"
                         title="Downloads badge & opens LinkedIn"
                       >
-                        <Share2 className="w-4 h-4" /> Share badges in LinkedIn and showcase your project
+                        <Share2 className="w-4 h-4" /> Share Badge on LinkedIn
                       </button>
                       <button
                         onClick={() => {
                           setCertificate(null);
                           setCertEmail('');
                           setCertCode('');
+                          setCertError(null);
                         }}
                         className="px-5 py-3 bg-gray-200 hover:bg-gray-300 text-gray-700 font-bold rounded-xl transition-colors cursor-pointer"
                       >
