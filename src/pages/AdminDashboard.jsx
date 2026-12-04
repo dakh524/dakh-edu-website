@@ -250,7 +250,7 @@ const AdminDashboard = () => {
       } else {
         // Download Official 2-Page Completion Certificate PDF with dynamic text fitting & QR code
         const { data: { session: currentSession } } = await supabase.auth.getSession();
-        const res = await fetch(`/api/download-certificate?id=${student.id}`, {
+        const res = await fetch(`/api/issue-certificate?id=${student.id}`, {
           headers: {
             'Authorization': `Bearer ${currentSession?.access_token || ''}`
           }

@@ -283,7 +283,7 @@ const Internship = () => {
     setIsDownloadingCert(true);
     setCertError(null);
     try {
-      const res = await fetch('/api/intern-certificate', {
+      const res = await fetch('/api/verify-certificate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -331,7 +331,7 @@ const Internship = () => {
     const cleanCode = certCode.trim();
 
     try {
-      const res = await fetch('/api/intern-certificate', {
+      const res = await fetch('/api/verify-certificate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

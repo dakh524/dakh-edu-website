@@ -14,15 +14,15 @@ import { validateCertificateEligibility } from './_lib/certificateUtils.js';
  *      and signed verification link included (no PDF/QR/Certificate ID stored in Supabase).
  */
 export default async function handler(req, res) {
-  res.setHeader('Content-Type', 'application/json');
-
-  if (req.method !== 'POST') {
+  if (req.method !== 'POST' && req.method !== 'GET') {
+    res.setHeader('Content-Type', 'application/json');
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
 
   // 1. Strict Admin Authentication
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    res.setHeader('Content-Type', 'application/json');
     return res.status(401).json({ success: false, error: 'Unauthorized: Missing authorization header' });
   }
 
@@ -30,6 +30,7 @@ export default async function handler(req, res) {
   try {
     const { data: { user }, error: authErr } = await supabaseAdmin.auth.getUser(token);
     if (authErr || !user) {
+      res.setHeader('Content-Type', 'application/json');
       return res.status(401).json({ success: false, error: 'Unauthorized: Invalid session' });
     }
 
@@ -53,8 +54,108 @@ export default async function handler(req, res) {
     }
 
     if (!isAdmin) {
-      return res.status(403).json({ success: false, error: 'Forbidden: Only Administrators can issue completion certificates.' });
+      res.setHeader('Content-Type', 'application/json');
+      return res.status(403).json({ success: false, error: 'Forbidden: Only Administrators can issue or download completion certificates.' });
     }
+
+    // GET: Admin-only on-demand Official 2-Page Certificate PDF Download
+    if (req.method === 'GET') {
+      const regId = req.query?.id;
+      const overrideProjectTitle = (req.query?.projectTitle || '').trim();
+      if (!regId) {
+        res.setHeader('Content-Type', 'application/json');
+        return res.status(400).json({ error: 'Missing registration id parameter' });
+      }
+
+      const { data: reg, error: regErr } = await supabaseAdmin
+        .from('registrations')
+        .select('*')
+        .eq('id', regId)
+        .maybeSingle();
+
+      if (regErr || !reg) {
+        res.setHeader('Content-Type', 'application/json');
+        return res.status(404).json({ error: 'Registration not found' });
+      }
+
+      const { data: student } = await supabaseAdmin
+        .from('students')
+        .select('*')
+        .eq('registration_id', reg.id)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      let legacyCert = null;
+      if (reg.intern_number) {
+        const { data: lc } = await supabaseAdmin
+          .from('certificates')
+          .select('id, certificate_code')
+          .eq('certificate_code', reg.intern_number)
+          .limit(1)
+          .maybeSingle();
+        if (lc) legacyCert = lc;
+      }
+
+      const eligibility = validateCertificateEligibility({
+        registration: reg,
+        student,
+        legacyCert,
+        mode: 'verify'
+      });
+
+      if (!eligibility.eligible) {
+        res.setHeader('Content-Type', 'application/json');
+        return res.status(400).json({ error: eligibility.message, code: eligibility.code });
+      }
+
+      const { data: certOutbox } = await supabaseAdmin
+        .from('email_outbox')
+        .select('payload, processed_at')
+        .eq('registration_id', reg.id)
+        .eq('event_type', 'CERTIFICATE_DISPATCH')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      const resolvedProjectTitle =
+        overrideProjectTitle ||
+        student?.selected_project ||
+        certOutbox?.payload?.projectTitle ||
+        `${reg.domain} Capstone Project`;
+
+      const duration =
+        reg.internship_duration ||
+        student?.duration ||
+        (reg.start_date && reg.end_date ? `${reg.start_date} to ${reg.end_date}` : '30 Days');
+
+      const issueDate = reg.cert_email_sent_at || certOutbox?.processed_at || new Date();
+
+      const result = await generateCertificatePdf({
+        fullName: reg.full_name,
+        internNumber: eligibility.internNumber,
+        college: reg.college || 'Verified Institution',
+        domain: reg.domain,
+        mode: reg.mode || 'Online',
+        internshipDuration: duration,
+        startDate: reg.start_date || student?.start_date || null,
+        endDate: reg.end_date || student?.end_date || null,
+        projectTitle: resolvedProjectTitle,
+        issueDate,
+        registrationId: reg.id
+      });
+
+      const safeName = (reg.full_name || 'Intern').replace(/[^a-zA-Z0-9]/g, '_');
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="DAKH_Certificate_${safeName}.pdf"`);
+      res.setHeader('X-Certificate-ID', result.certificateId);
+      if (result.warnings.length > 0) {
+        res.setHeader('X-Certificate-Warnings', encodeURIComponent(JSON.stringify(result.warnings)));
+      }
+      return res.status(200).send(result.pdfBuffer);
+    }
+
+    res.setHeader('Content-Type', 'application/json');
 
     const { registrationId, projectTitle, forceDespiteWarnings = false } = req.body || {};
     if (!registrationId) {
