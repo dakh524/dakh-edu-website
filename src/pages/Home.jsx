@@ -69,12 +69,15 @@ const CollegeLogo = ({ college }) => {
   );
 };
 
+const DEFAULT_AD_PUBLISHED_AT = '2026-12-04T12:15:00.000Z';
+const DEFAULT_ADVERTISEMENT = {
+  image_url: '/special-offer-announcement.jpg',
+  link_url: '/apply-internship'
+};
+
 const Home = () => {
   const [wordIndex, setWordIndex] = useState(0);
-  const [advertisement, setAdvertisement] = useState({
-    image_url: '/internship-offer.png',
-    link_url: '/apply-internship'
-  });
+  const [advertisement, setAdvertisement] = useState(DEFAULT_ADVERTISEMENT);
 
   useEffect(() => {
     const fetchAdvertisement = async () => {
@@ -85,7 +88,10 @@ const Home = () => {
         .order('created_at', { ascending: false })
         .limit(1);
       if (!error && data && data.length > 0) {
-        setAdvertisement(data[0]);
+        const latestAd = data[0];
+        if (latestAd.created_at && new Date(latestAd.created_at) > new Date(DEFAULT_AD_PUBLISHED_AT)) {
+          setAdvertisement(latestAd);
+        }
       }
     };
     fetchAdvertisement();
@@ -476,11 +482,11 @@ const Home = () => {
               className="block w-full aspect-video rounded-[2rem] overflow-hidden shadow-2xl hover:shadow-[0_20px_50px_rgba(147,51,234,0.25)] transition-all duration-300 group relative border-2 border-purple-100 hover:border-purple-500/50 hover:scale-[1.01]"
             >
               <img 
-                src={advertisement.image_url || '/internship-offer.png'} 
-                alt="Internship Special Offer ₹399" 
+                src={advertisement.image_url || '/special-offer-announcement.jpg'} 
+                alt="DAKH Edu Solutions - Building the Better Future Special Offer" 
                 onError={(e) => {
                   e.currentTarget.onerror = null;
-                  e.currentTarget.src = '/internship-offer.png';
+                  e.currentTarget.src = '/special-offer-announcement.jpg';
                 }}
                 className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-700" 
               />
