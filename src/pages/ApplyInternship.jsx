@@ -1,8 +1,9 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Globe, Building, Calendar, Clock, AlertCircle, CheckCircle2, ArrowRight } from 'lucide-react';
+import { Globe, Building, Calendar, Clock, AlertCircle, CheckCircle2, ArrowRight, Tag, Users, X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { DEFAULT_PRICING_CONFIG, fetchLivePricingConfig, applyCouponCode } from '../utils/pricingUtils';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 
@@ -53,7 +54,26 @@ const ApplyInternship = () => {
 
   const [mode, setMode] = useState(initialMode);
   const isOffline = mode === 'Offline';
-  const basePrice = 399;
+
+  // Live Admin-configurable Pricing & Coupon Codes
+  const [pricingConfig, setPricingConfig] = useState(DEFAULT_PRICING_CONFIG);
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCouponCode, setAppliedCouponCode] = useState('');
+  const [couponError, setCouponError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    fetchLivePricingConfig().then((cfg) => {
+      if (active && cfg) setPricingConfig(cfg);
+    });
+    return () => { active = false; };
+  }, []);
+
+  const basePrice = isOffline
+    ? Number(pricingConfig.offlinePrice ?? DEFAULT_PRICING_CONFIG.offlinePrice)
+    : Number(pricingConfig.onlinePrice ?? DEFAULT_PRICING_CONFIG.onlinePrice);
+  const originalPrice = Number(pricingConfig.originalPrice ?? DEFAULT_PRICING_CONFIG.originalPrice);
+  const offerBadgeText = pricingConfig.offerBadgeText || 'Special Offer';
   const finalPlanName = `${cleanPlanName || 'Internship Program'} (${mode})`;
 
   // ==========================================
@@ -241,12 +261,36 @@ const ApplyInternship = () => {
     }
   };
 
-  // Referral discount logic: "extrabonus" applies flat ₹100 discount (₹399 -> ₹299)
-  const isExtraBonusApplied = useMemo(() => {
-    return (formData.referral || '').trim().toLowerCase() === 'extrabonus';
-  }, [formData.referral]);
+  // Dynamic Coupon Code evaluation (managed from Admin Dashboard)
+  const couponResult = useMemo(() => {
+    return applyCouponCode(basePrice, appliedCouponCode, pricingConfig.coupons);
+  }, [basePrice, appliedCouponCode, pricingConfig.coupons]);
 
-  const finalPrice = isExtraBonusApplied ? 299 : basePrice;
+  const isCouponApplied = couponResult.valid;
+  const finalPrice = isCouponApplied ? couponResult.finalPrice : basePrice;
+
+  const handleApplyCoupon = () => {
+    const cleaned = couponInput.trim().toUpperCase();
+    if (!cleaned) {
+      setAppliedCouponCode('');
+      setCouponError('');
+      return;
+    }
+    const check = applyCouponCode(basePrice, cleaned, pricingConfig.coupons);
+    if (!check.valid) {
+      setAppliedCouponCode('');
+      setCouponError(check.message || 'Invalid or inactive coupon code.');
+    } else {
+      setAppliedCouponCode(cleaned);
+      setCouponError('');
+    }
+  };
+
+  const handleRemoveCoupon = () => {
+    setCouponInput('');
+    setAppliedCouponCode('');
+    setCouponError('');
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -293,6 +337,10 @@ const ApplyInternship = () => {
       // Use pre-generated UUID so we never fail on RLS .select() restrictions
       const registrationId = crypto.randomUUID ? crypto.randomUUID() : (Math.random().toString(36).substring(2) + Date.now().toString(36));
 
+      const finalPlanWithCoupon = isCouponApplied
+        ? `${finalPlanName} [Coupon: ${couponResult.coupon.code}]`
+        : finalPlanName;
+
       const insertPayload = {
         id: registrationId,
         full_name: formData.fullName,
@@ -302,9 +350,9 @@ const ApplyInternship = () => {
         department: finalDepartment,
         year_of_study: formData.year,
         domain: formData.domain,
-        plan_name: finalPlanName,
+        plan_name: finalPlanWithCoupon,
         plan_price: finalPrice.toString(),
-        referral_code: formData.referral || null,
+        referral_code: formData.referral.trim() || null,
         utr_number: formData.utr.trim(),
         payment_completed: true
       };
@@ -376,7 +424,9 @@ const ApplyInternship = () => {
       setAckEmailQueued(ackQueued);
 
       // Prepare WhatsApp link for manual acknowledgement when touched on thank-you screen
-      const whatsappMessage = `Hi DAKH Team, I have registered for the Internship.\n\nName: ${formData.fullName}\nCollege: ${formData.college}\nDepartment: ${finalDepartment}\nYear: ${formData.year}\nDomain: ${formData.domain}\nPlan: ${finalPlanName}\nMode: ${mode}\nDuration: ${computedSchedule.durationLabel}\nSchedule: ${computedSchedule.startDateFormatted} to ${computedSchedule.endDateFormatted}\nAmount Paid: ₹${finalPrice}\nPhone: ${formData.phone}\nEmail: ${formData.email}\nTransaction ID: ${formData.utr}`;
+      const couponLine = isCouponApplied ? `\nCoupon Applied: ${couponResult.coupon.code} (-₹${couponResult.discountAmount})` : '';
+      const referralLine = formData.referral.trim() ? `\nReferral Code: ${formData.referral.trim()}` : '';
+      const whatsappMessage = `Hi DAKH Team, I have registered for the Internship.\n\nName: ${formData.fullName}\nCollege: ${formData.college}\nDepartment: ${finalDepartment}\nYear: ${formData.year}\nDomain: ${formData.domain}\nPlan: ${finalPlanName}\nMode: ${mode}\nDuration: ${computedSchedule.durationLabel}\nSchedule: ${computedSchedule.startDateFormatted} to ${computedSchedule.endDateFormatted}${couponLine}${referralLine}\nAmount Paid: ₹${finalPrice}\nPhone: ${formData.phone}\nEmail: ${formData.email}\nTransaction ID: ${formData.utr}`;
       const whatsappUrl = `https://wa.me/918778317180?text=${encodeURIComponent(whatsappMessage)}`;
       setSubmittedWhatsappUrl(whatsappUrl);
 
@@ -586,19 +636,23 @@ const ApplyInternship = () => {
                   {/* Special Offer Price Box */}
                   <div className="flex flex-col items-start sm:items-end">
                     <span className="text-xs font-bold uppercase tracking-wider text-purple-700 flex items-center gap-1.5 mb-1">
-                      Fee (Special Offer)
+                      Fee ({offerBadgeText})
                       <span className="bg-gradient-to-r from-pink-500 to-purple-600 text-white text-[10px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider shadow-xs">
-                        Special Offer
+                        {offerBadgeText}
                       </span>
                     </span>
                     <div className="text-3xl sm:text-4xl font-black text-gray-900 flex items-center gap-2">
-                      <span className="text-lg sm:text-xl text-gray-400 line-through font-semibold">₹499</span>
+                      {originalPrice > finalPrice && (
+                        <span className="text-lg sm:text-xl text-gray-400 line-through font-semibold">₹{originalPrice}</span>
+                      )}
                       <div className="flex items-center gap-1 text-purple-700">
-                        <span>₹</span>399
+                        <span>₹</span>{finalPrice}
                       </div>
                     </div>
                     <span className="text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2.5 py-0.5 rounded-full mt-1.5">
-                      Flat ₹399 for {mode} Mode (No Extra Fee)
+                      {isCouponApplied
+                        ? `${couponResult.coupon.code} Applied • Save ₹${couponResult.discountAmount}`
+                        : `Flat ₹${basePrice} for ${mode} Mode (No Extra Fee)`}
                     </span>
                   </div>
                 </div>
@@ -712,25 +766,86 @@ const ApplyInternship = () => {
                         <option key={dom} value={dom}>{dom}</option>
                       ))}
                     </select>
-                    <div className="relative">
-                      <input 
-                        type="text" 
-                        name="referral" 
-                        placeholder="Referral Code (Optional)" 
-                        value={formData.referral} 
-                        onChange={handleChange} 
-                        className={`w-full border-2 rounded-xl p-3 text-gray-900 font-medium focus:outline-none transition-colors ${
-                          isExtraBonusApplied 
-                            ? 'border-emerald-500 bg-emerald-50/40 text-emerald-900' 
-                            : 'border-gray-300 focus:border-purple-500'
-                        }`} 
-                      />
-                      {isExtraBonusApplied && (
-                        <div className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-black text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-full flex items-center gap-1 shadow-xs animate-pulse">
-                          <span>🎉 ₹100 OFF</span>
+
+                    {/* Coupon Code Field (with live Apply / Discount) */}
+                    <div>
+                      <div className="flex gap-2">
+                        <div className="relative flex-1">
+                          <Tag className="w-4 h-4 text-purple-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input 
+                            type="text" 
+                            placeholder="Coupon Code (Optional)" 
+                            value={couponInput} 
+                            onChange={(e) => {
+                              setCouponInput(e.target.value.toUpperCase());
+                              if (couponError) setCouponError('');
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleApplyCoupon();
+                              }
+                            }}
+                            className={`w-full border-2 rounded-xl pl-10 pr-3 py-3 text-gray-900 font-mono font-bold uppercase placeholder:font-sans placeholder:font-medium placeholder:normal-case focus:outline-none transition-colors ${
+                              isCouponApplied 
+                                ? 'border-emerald-500 bg-emerald-50/40 text-emerald-900' 
+                                : couponError
+                                  ? 'border-rose-400 bg-rose-50/30'
+                                  : 'border-gray-300 focus:border-purple-500'
+                            }`} 
+                          />
+                        </div>
+                        {isCouponApplied ? (
+                          <button
+                            type="button"
+                            onClick={handleRemoveCoupon}
+                            className="px-4 py-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border-2 border-rose-200 font-extrabold text-xs flex items-center gap-1 cursor-pointer shrink-0"
+                            title="Remove applied coupon"
+                          >
+                            <X className="w-3.5 h-3.5" /> Remove
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={handleApplyCoupon}
+                            className="px-5 py-3 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-extrabold text-xs uppercase tracking-wider shadow-xs cursor-pointer shrink-0 transition-colors"
+                          >
+                            Apply
+                          </button>
+                        )}
+                      </div>
+                      {isCouponApplied && (
+                        <div className="mt-1.5 text-xs font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg flex items-center gap-1.5">
+                          <span>🎉 {couponResult.message}</span>
+                        </div>
+                      )}
+                      {couponError && (
+                        <div className="mt-1.5 text-xs font-bold text-rose-600 flex items-center gap-1">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>{couponError}</span>
                         </div>
                       )}
                     </div>
+                  </div>
+
+                  {/* Dedicated Referral Code Section */}
+                  <div className="bg-slate-50 p-4 rounded-2xl border-2 border-slate-200/80 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="referral-code-input" className="text-xs font-black text-gray-800 uppercase tracking-wider flex items-center gap-1.5">
+                        <Users className="w-4 h-4 text-purple-600" />
+                        Referral Code Section <span className="text-gray-400 font-semibold normal-case">(Optional)</span>
+                      </label>
+                      <span className="text-[11px] font-semibold text-gray-500">Ambassador / Friend Referral</span>
+                    </div>
+                    <input
+                      id="referral-code-input"
+                      type="text"
+                      name="referral"
+                      placeholder="Enter Referral Code / Campus Ambassador ID (Optional)"
+                      value={formData.referral}
+                      onChange={handleChange}
+                      className="w-full border-2 border-gray-300 rounded-xl p-3 bg-white text-gray-900 font-medium focus:border-purple-500 focus:outline-none text-sm"
+                    />
                   </div>
 
                   {/* ========================================================== */}
@@ -890,7 +1005,9 @@ const ApplyInternship = () => {
                     </p>
                     <div className="mb-3 px-3.5 py-1 bg-white/80 text-gray-900 font-bold text-xs rounded-full uppercase tracking-wider shadow-xs flex items-center gap-1.5">
                       <span>{isOffline ? '🏢' : '🌐'}</span>
-                      <span>{mode} Mode • {isExtraBonusApplied ? 'EXTRABONUS Applied ₹299' : 'Special Offer ₹399'}</span>
+                      <span>
+                        {mode} Mode • {isCouponApplied ? `${couponResult.coupon.code} Applied ₹${finalPrice}` : `${offerBadgeText} ₹${basePrice}`}
+                      </span>
                     </div>
                     <div className="bg-white p-3 rounded-xl shadow-md mb-4">
                       <img src={qrCodeUrl} alt="UPI QR Code" className="w-40 h-40 object-contain" />
@@ -903,16 +1020,16 @@ const ApplyInternship = () => {
                     
                     <div className="text-sm font-bold text-gray-800 uppercase tracking-widest mb-1">Selected Fee ({mode})</div>
                     <div className="text-5xl font-black text-gray-900 flex items-center justify-center gap-2">
-                      {isExtraBonusApplied && (
-                        <span className="text-2xl text-gray-600 line-through font-bold">₹399</span>
+                      {isCouponApplied && basePrice > finalPrice && (
+                        <span className="text-2xl text-gray-600 line-through font-bold">₹{basePrice}</span>
                       )}
                       <div className="flex items-center gap-1 text-gray-900">
                         <span>₹</span>{finalPrice}
                       </div>
                     </div>
-                    {isExtraBonusApplied && (
+                    {isCouponApplied && (
                       <div className="mt-2 text-xs font-black text-emerald-900 bg-emerald-300/80 px-3 py-1 rounded-full uppercase tracking-wider">
-                        EXTRABONUS code applied: ₹100 Discount
+                        {couponResult.message}
                       </div>
                     )}
                   </div>

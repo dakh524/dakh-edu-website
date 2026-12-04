@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { useNavigate } from 'react-router-dom';
-import { LogOut, Users, Map as MapIcon, Loader2, Download, FileText, FileBadge, Mail, Phone, Globe, User, BookOpen, Clock, Calendar, Monitor, Building, ClipboardList, AlertCircle, Award, PhoneCall, Briefcase, Trash2, Edit, ShoppingBag, Image as ImageIcon, Handshake, TrendingUp, CheckCircle, CheckCircle2, CheckSquare, ListTodo, BarChart2, X, ExternalLink, GraduationCap, Search, Check, Send, Eye, IndianRupee, Wallet, Sparkles } from 'lucide-react';
+import { LogOut, Users, Map as MapIcon, Loader2, Download, FileText, FileBadge, Mail, Phone, Globe, User, BookOpen, Clock, Calendar, Monitor, Building, ClipboardList, AlertCircle, Award, PhoneCall, Briefcase, Trash2, Edit, ShoppingBag, Image as ImageIcon, Handshake, TrendingUp, CheckCircle, CheckCircle2, CheckSquare, ListTodo, BarChart2, X, ExternalLink, GraduationCap, Search, Check, Send, Eye, IndianRupee, Wallet, Sparkles, Tag } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { flushSync } from 'react-dom';
 import { toJpeg } from 'html-to-image';
@@ -9,6 +9,7 @@ import { jsPDF } from 'jspdf';
 import AnalyticsHub from '../components/AnalyticsHub';
 import EarningsManager from '../components/EarningsManager';
 import AIRecruitmentEngine from '../components/AIRecruitmentEngine';
+import AdminPricingCoupons from '../components/AdminPricingCoupons';
 import { deduplicateRegistrations } from '../utils/registrationUtils';
 
 const AdminDashboard = () => {
@@ -1389,6 +1390,17 @@ const AdminDashboard = () => {
           >
             <IndianRupee className="w-4 h-4" />
             <span>Total Earnings</span>
+          </button>
+          <button 
+            onClick={() => setActiveTab('pricing-coupons')}
+            className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl font-bold text-sm transition-all ${
+              activeTab === 'pricing-coupons' 
+                ? 'bg-gradient-to-r from-[#620866] to-orange-500 text-white shadow-lg shadow-purple-600/25 border-transparent' 
+                : 'text-slate-600 hover:bg-white hover:text-slate-900 border border-transparent'
+            }`}
+          >
+            <Tag className="w-4 h-4" />
+            <span>Pricing &amp; Coupons</span>
           </button>
           <button 
             onClick={() => setActiveTab('ai-recruitment')}
@@ -3634,6 +3646,12 @@ const AdminDashboard = () => {
                 registrations={registrations} 
                 onRefreshRegistrations={fetchRegistrations} 
               />
+            </motion.div>
+          )}
+
+          {activeTab === 'pricing-coupons' && (
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+              <AdminPricingCoupons />
             </motion.div>
           )}
 

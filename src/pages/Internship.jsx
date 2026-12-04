@@ -8,6 +8,7 @@ import TiltCard from '../components/TiltCard';
 import CtaButton from '../components/CtaButton';
 import { useNavigate } from 'react-router-dom';
 import InternBot from '../components/InternBot';
+import { DEFAULT_PRICING_CONFIG, fetchLivePricingConfig } from '../utils/pricingUtils';
 
 const DOMAINS = [
   'AWS Cloud Foundations',
@@ -267,6 +268,17 @@ const Internship = () => {
   const trainScrollRef = useRef(null);
   const navigate = useNavigate();
   const [roadmapSteps, setRoadmapSteps] = useState(DEFAULT_ROADMAP);
+  const [livePricing, setLivePricing] = useState(DEFAULT_PRICING_CONFIG);
+
+  useEffect(() => {
+    let active = true;
+    fetchLivePricingConfig().then((cfg) => {
+      if (active && cfg) setLivePricing(cfg);
+    });
+    return () => { active = false; };
+  }, []);
+
+  const currentFee = selectedMode === 'Offline' ? livePricing.offlinePrice : livePricing.onlinePrice;
 
   // Certificate Verification states
   const [certEmail, setCertEmail] = useState('');
@@ -506,7 +518,7 @@ const Internship = () => {
           </p>
           <div className="flex flex-row items-center justify-center gap-3 sm:gap-4 flex-wrap">
             <button 
-              onClick={() => handleApplyClick('Internship Program', '399')}
+              onClick={() => handleApplyClick('Internship Program', String(currentFee))}
               className="px-6 sm:px-8 py-3.5 bg-gradient-to-r from-purple-600 via-purple-700 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white font-bold rounded-full text-base sm:text-lg shadow-[0_10px_25px_rgba(147,51,234,0.4)] hover:scale-105 transition-all flex items-center justify-center gap-2.5 cursor-pointer"
             >
               <Zap className="w-5 h-5 text-yellow-300" />
@@ -517,7 +529,7 @@ const Internship = () => {
               onClick={() => {
                 const el = document.getElementById('explore-domains-section');
                 if (el) el.scrollIntoView({ behavior: 'smooth' });
-                else handleApplyClick('Internship Program', '399');
+                else handleApplyClick('Internship Program', String(currentFee));
               }}
               className="px-6 sm:px-8 py-3.5 bg-[#9333ea] hover:bg-[#7e22ce] text-white font-bold rounded-full text-base sm:text-lg shadow-[0_10px_25px_rgba(147,51,234,0.35)] hover:scale-105 transition-all flex items-center justify-center gap-2.5 cursor-pointer"
             >
@@ -710,7 +722,7 @@ const Internship = () => {
                         </ul>
                       </div>
 
-                      <button onClick={() => handleApplyClick(`${domain} Internship`, '399')} className="mt-auto w-full py-4 rounded-xl bg-gray-900 text-white font-bold hover:bg-[var(--color-brand-primary)] hover:shadow-lg hover:shadow-purple-500/30 transition-all relative z-10 overflow-hidden group/btn flex items-center justify-center gap-2">
+                      <button onClick={() => handleApplyClick(`${domain} Internship`, String(currentFee))} className="mt-auto w-full py-4 rounded-xl bg-gray-900 text-white font-bold hover:bg-[var(--color-brand-primary)] hover:shadow-lg hover:shadow-purple-500/30 transition-all relative z-10 overflow-hidden group/btn flex items-center justify-center gap-2">
                         Apply Now <ArrowRight size={18} className="group-hover/btn:translate-x-1 transition-transform" />
                       </button>
                     </div>
@@ -823,11 +835,11 @@ const Internship = () => {
                   <h3 className="font-black text-gray-900 text-2xl mb-2">15 Days Sprint</h3>
                   <p className="text-[var(--color-brand-text-secondary)] mb-8 font-medium">Perfect for a short, intense learning sprint.</p>
 
-                  <div className="text-5xl font-black text-gray-900 mb-2">₹399</div>
+                  <div className="text-5xl font-black text-gray-900 mb-2">₹{currentFee}</div>
                   <div className="text-sm text-gray-500 font-bold uppercase tracking-wider mb-8">per person</div>
                 </div>
 
-                <button onClick={() => handleApplyClick('15 Days Sprint', '399')} className="w-full py-4 rounded-2xl bg-blue-50 text-blue-600 font-bold hover:bg-blue-600 hover:text-white transition-colors">
+                <button onClick={() => handleApplyClick('15 Days Sprint', String(currentFee))} className="w-full py-4 rounded-2xl bg-blue-50 text-blue-600 font-bold hover:bg-blue-600 hover:text-white transition-colors">
                   Select 15 Days
                 </button>
               </div>
@@ -849,13 +861,15 @@ const Internship = () => {
                   <p className="text-gray-400 mb-8 font-medium">Deep dive into tech stacks and build a capstone project.</p>
 
                   <div className="text-5xl font-black mb-2 flex items-baseline justify-center gap-3">
-                    <span className="text-2xl text-gray-400 line-through">₹499</span>
-                    <span>₹399</span>
+                    {livePricing.originalPrice > currentFee && (
+                      <span className="text-2xl text-gray-400 line-through">₹{livePricing.originalPrice}</span>
+                    )}
+                    <span>₹{currentFee}</span>
                   </div>
-                  <div className="text-xs text-yellow-400 font-bold uppercase tracking-wider mb-8">Special Offer / per person</div>
+                  <div className="text-xs text-yellow-400 font-bold uppercase tracking-wider mb-8">{livePricing.offerBadgeText || 'Special Offer'} / per person</div>
                 </div>
 
-                <button onClick={() => handleApplyClick('30 Days Mastery', '399')} className="w-full py-4 rounded-2xl bg-gradient-primary text-white font-bold hover:shadow-lg transition-all active:scale-95 shadow-[0_0_20px_rgba(147,51,234,0.4)]">
+                <button onClick={() => handleApplyClick('30 Days Mastery', String(currentFee))} className="w-full py-4 rounded-2xl bg-gradient-primary text-white font-bold hover:shadow-lg transition-all active:scale-95 shadow-[0_0_20px_rgba(147,51,234,0.4)]">
                   Select 30 Days
                 </button>
               </div>

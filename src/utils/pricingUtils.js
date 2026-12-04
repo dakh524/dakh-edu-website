@@ -1,0 +1,133 @@
+import { supabase } from '../lib/supabase';
+
+export const PRICING_CONFIG_AUDIENCE = 'SYSTEM_PRICING_CONFIG';
+export const PRICING_CONFIG_KEY = 'pricing_coupons_v1';
+
+export const DEFAULT_PRICING_CONFIG = {
+  onlinePrice: 399,
+  offlinePrice: 399,
+  originalPrice: 499,
+  offerBadgeText: 'Special Offer',
+  coupons: [
+    {
+      code: 'EXTRABONUS',
+      discountType: 'flat',
+      discountValue: 100,
+      active: true,
+      description: 'Flat ₹100 Special Discount'
+    }
+  ]
+};
+
+/**
+ * Fetch live internship pricing & active coupon codes.
+ * Tries /api/pricing-config first, then falls back cleanly to direct read-only Supabase lookup
+ * and finally DEFAULT_PRICING_CONFIG.
+ */
+export async function fetchLivePricingConfig() {
+  try {
+    const res = await fetch('/api/pricing-config', {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store'
+    });
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (data?.success && data?.config) {
+        return {
+          ...DEFAULT_PRICING_CONFIG,
+          ...data.config,
+          coupons: Array.isArray(data.config.coupons) ? data.config.coupons : DEFAULT_PRICING_CONFIG.coupons
+        };
+      }
+    }
+  } catch {
+    // Fallback to direct read-only Supabase lookup
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('lms_announcements')
+      .select('message')
+      .eq('target_audience', PRICING_CONFIG_AUDIENCE)
+      .eq('target_value', PRICING_CONFIG_KEY)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (!error && data?.message) {
+      const parsed = JSON.parse(data.message);
+      return {
+        ...DEFAULT_PRICING_CONFIG,
+        ...parsed,
+        coupons: Array.isArray(parsed.coupons) ? parsed.coupons : DEFAULT_PRICING_CONFIG.coupons
+      };
+    }
+  } catch {
+    // Fallback to default
+  }
+
+  return DEFAULT_PRICING_CONFIG;
+}
+
+/**
+ * Validate and apply a coupon code against a base internship price.
+ */
+export function applyCouponCode(basePrice, rawCode, coupons = []) {
+  const safeBase = Math.max(0, Number(basePrice) || 0);
+  const normalizedCode = String(rawCode || '').trim().toUpperCase();
+
+  if (!normalizedCode) {
+    return {
+      valid: false,
+      coupon: null,
+      discountAmount: 0,
+      finalPrice: safeBase,
+      message: ''
+    };
+  }
+
+  const list = Array.isArray(coupons) ? coupons : [];
+  const matched = list.find((c) => String(c.code || '').trim().toUpperCase() === normalizedCode);
+
+  if (!matched) {
+    return {
+      valid: false,
+      coupon: null,
+      discountAmount: 0,
+      finalPrice: safeBase,
+      message: `Coupon code "${normalizedCode}" is not valid.`
+    };
+  }
+
+  if (matched.active === false) {
+    return {
+      valid: false,
+      coupon: null,
+      discountAmount: 0,
+      finalPrice: safeBase,
+      message: `Coupon code "${normalizedCode}" is currently inactive or expired.`
+    };
+  }
+
+  let discountAmount = 0;
+  if (matched.discountType === 'percent') {
+    discountAmount = Math.round((safeBase * Math.min(100, Math.max(0, Number(matched.discountValue) || 0))) / 100);
+  } else {
+    discountAmount = Math.round(Math.max(0, Number(matched.discountValue) || 0));
+  }
+
+  discountAmount = Math.min(safeBase, discountAmount);
+  const finalPrice = Math.max(0, safeBase - discountAmount);
+
+  return {
+    valid: true,
+    coupon: matched,
+    discountAmount,
+    finalPrice,
+    message:
+      matched.discountType === 'percent'
+        ? `${matched.code} applied: ${matched.discountValue}% OFF (Save ₹${discountAmount})`
+        : `${matched.code} applied: Flat ₹${discountAmount} OFF`
+  };
+}

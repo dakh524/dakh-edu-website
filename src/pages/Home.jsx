@@ -69,6 +69,8 @@ const CollegeLogo = ({ college }) => {
   );
 };
 
+import { DEFAULT_PRICING_CONFIG, fetchLivePricingConfig } from '../utils/pricingUtils';
+
 const DEFAULT_AD_PUBLISHED_AT = '2026-12-04T12:15:00.000Z';
 const DEFAULT_ADVERTISEMENT = {
   image_url: '/special-offer-announcement.jpg',
@@ -78,8 +80,14 @@ const DEFAULT_ADVERTISEMENT = {
 const Home = () => {
   const [wordIndex, setWordIndex] = useState(0);
   const [advertisement, setAdvertisement] = useState(DEFAULT_ADVERTISEMENT);
+  const [liveOnlinePrice, setLiveOnlinePrice] = useState(DEFAULT_PRICING_CONFIG.onlinePrice);
 
   useEffect(() => {
+    fetchLivePricingConfig().then((cfg) => {
+      if (cfg && typeof cfg.onlinePrice === 'number') {
+        setLiveOnlinePrice(cfg.onlinePrice);
+      }
+    });
     const fetchAdvertisement = async () => {
       const { supabase } = await import('../lib/supabase');
       const { data, error } = await supabase
@@ -492,7 +500,7 @@ const Home = () => {
               />
               <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none flex items-end p-8">
                 <span className="bg-purple-600 text-white font-black px-6 py-3 rounded-full text-sm shadow-xl flex items-center gap-2">
-                  Claim ₹399 Offer &amp; Apply Now →
+                  Claim ₹{liveOnlinePrice} Offer &amp; Apply Now →
                 </span>
               </div>
             </a>

@@ -33,7 +33,7 @@ async function handleInternPortalPost(req, res) {
   try {
     const { data: regRows, error: regErr } = await supabaseAdmin
       .from('registrations')
-      .select('id, full_name, email, college, department, domain, mode, internship_duration, start_date, end_date, intern_number, status, cert_email_status, cert_email_sent_at, created_at')
+      .select('*')
       .ilike('email', cleanEmail)
       .order('created_at', { ascending: false })
       .limit(20);
@@ -89,7 +89,7 @@ async function handleInternPortalPost(req, res) {
     if (!registration && student?.registration_id) {
       const { data: linkedReg } = await supabaseAdmin
         .from('registrations')
-        .select('id, full_name, email, college, department, domain, mode, internship_duration, start_date, end_date, intern_number, status, cert_email_status, cert_email_sent_at, created_at')
+        .select('*')
         .eq('id', student.registration_id)
         .maybeSingle();
       if (linkedReg) registration = linkedReg;
@@ -306,7 +306,7 @@ export default async function handler(req, res) {
     if (tokenRegistrationId) {
       const { data: byRegId } = await supabaseAdmin
         .from('registrations')
-        .select('id, full_name, college, department, domain, mode, internship_duration, start_date, end_date, intern_number, status, cert_email_status, cert_email_sent_at, created_at')
+        .select('*')
         .eq('id', tokenRegistrationId)
         .maybeSingle();
       if (byRegId) registration = byRegId;
@@ -315,7 +315,7 @@ export default async function handler(req, res) {
     if (!registration && candidateIds.length > 0) {
       const { data: regRows } = await supabaseAdmin
         .from('registrations')
-        .select('id, full_name, college, department, domain, mode, internship_duration, start_date, end_date, intern_number, status, cert_email_status, cert_email_sent_at, created_at')
+        .select('*')
         .in('intern_number', candidateIds)
         .order('created_at', { ascending: false })
         .limit(5);
@@ -330,7 +330,7 @@ export default async function handler(req, res) {
       for (const cand of candidateIds.slice(0, 3)) {
         const { data: ilikeRow } = await supabaseAdmin
           .from('registrations')
-          .select('id, full_name, college, department, domain, mode, internship_duration, start_date, end_date, intern_number, status, cert_email_status, cert_email_sent_at, created_at')
+          .select('*')
           .ilike('intern_number', cand)
           .order('created_at', { ascending: false })
           .limit(1)
