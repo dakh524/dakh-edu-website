@@ -374,16 +374,34 @@ export function getCertificateDeliveryEmailHtml({
   fullName,
   internNumber,
   certificateId,
+  certificateType = 'completion',
+  upgradedFromParticipation = false,
   domain,
   certificateLink
 }) {
+  const isParticipation = certificateType === 'participation';
+  const headingTitle = isParticipation
+    ? 'Official Internship Participation Certificate'
+    : 'Official Internship Completion Certificate';
+  const certificationTypeLabel = isParticipation
+    ? 'Internship Participation – Training Verified'
+    : 'Internship Completion – Project Verified';
+  const introLine = isParticipation
+    ? `Congratulations on your active participation in the <strong>${domain || 'Internship'}</strong> training programme with <strong>DAKH EDU SOLUTIONS</strong>!`
+    : upgradedFromParticipation
+      ? `Congratulations on completing and receiving approval for your <strong>${domain || 'Internship'}</strong> project with <strong>DAKH EDU SOLUTIONS</strong>! Your credential has been upgraded to an official Internship Completion Certificate.`
+      : `Congratulations on completing your <strong>${domain || 'Internship'}</strong> program with <strong>DAKH EDU SOLUTIONS</strong>!`;
+  const pdfDesc = isParticipation
+    ? 'Your official 2-page <strong>Internship Participation Certificate &amp; Training Verification Annexure</strong> has been issued and is attached to this email as a PDF.'
+    : 'Your official 2-page <strong>Internship Completion Certificate &amp; Project Verification Annexure</strong> has been issued and is attached to this email as a PDF.';
+
   return `
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Internship Completion Certificate - DAKH EDU SOLUTIONS</title>
+  <title>${headingTitle} - DAKH EDU SOLUTIONS</title>
 </head>
 <body style="margin:0;padding:0;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1e293b;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f8fafc;padding:30px 15px;">
@@ -395,13 +413,13 @@ export function getCertificateDeliveryEmailHtml({
           <tr>
             <td style="background:linear-gradient(135deg, #620866 0%, #ea580c 100%);padding:35px 30px;text-align:center;">
               <span style="background:rgba(255,255,255,0.2);color:#ffffff;font-size:11px;font-weight:700;padding:4px 12px;border-radius:20px;text-transform:uppercase;letter-spacing:1px;display:inline-block;margin-bottom:10px;">
-                Verified Credential Issued
+                ${certificationTypeLabel}
               </span>
               <h1 style="color:#ffffff;font-size:22px;font-weight:800;letter-spacing:1px;margin:0 0 6px 0;text-transform:uppercase;">
                 DAKH EDU SOLUTIONS
               </h1>
               <p style="color:#fef3c7;font-size:14px;font-weight:600;margin:0;">
-                Official Internship Completion Certificate
+                ${headingTitle}
               </p>
             </td>
           </tr>
@@ -414,11 +432,11 @@ export function getCertificateDeliveryEmailHtml({
               </p>
 
               <p style="font-size:15px;line-height:1.6;color:#334155;margin:0 0 16px 0;">
-                Congratulations on completing your <strong>${domain || 'Internship'}</strong> program with <strong>DAKH EDU SOLUTIONS</strong>!
+                ${introLine}
               </p>
 
               <p style="font-size:15px;line-height:1.6;color:#334155;margin:0 0 20px 0;">
-                Your official 2-page <strong>Internship Completion Certificate &amp; Project Verification Annexure</strong> has been issued and is attached to this email as a PDF.
+                ${pdfDesc}
               </p>
 
               ${(certificateId || internNumber) ? `
@@ -427,6 +445,7 @@ export function getCertificateDeliveryEmailHtml({
                 <tr>
                   <td>
                     <p style="font-size:13px;line-height:1.8;color:#334155;margin:0;">
+                      <strong>Certification Type:</strong> <span style="font-weight:700;color:#620866;">${certificationTypeLabel}</span><br>
                       ${certificateId ? `<strong>Certificate ID:</strong> <span style="font-family:monospace;font-weight:700;color:#620866;">${certificateId}</span><br>` : ''}
                       ${internNumber ? `<strong>Intern ID:</strong> <span style="font-family:monospace;font-weight:700;color:#475569;">${internNumber}</span>` : ''}
                     </p>

@@ -229,6 +229,8 @@ export async function processOutboxJobsInternal(limit = 10) {
       } else if (job.event_type === 'CERTIFICATE_DISPATCH') {
         console.log(`[Email Dispatch] Processing Stage 4 CERTIFICATE_DISPATCH for job ${job.id}`);
 
+        const certType = payload.certificateType === 'participation' ? 'participation' : 'completion';
+        const isParticipation = certType === 'participation';
         let resolvedCertificateLink = payload.certificateLink || '';
         let resolvedCertificateId = null;
         const attachments = [];
@@ -236,12 +238,13 @@ export async function processOutboxJobsInternal(limit = 10) {
         if (payload.pdfBase64) {
           const safeName = (payload.fullName || 'Student').replace(/[^a-zA-Z0-9]/g, '_');
           attachments.push({
-            filename: `DAKH_Certificate_${safeName}.pdf`,
+            filename: `${isParticipation ? 'DAKH_Training_Participation_Certificate' : 'DAKH_Certificate'}_${safeName}.pdf`,
             content: payload.pdfBase64
           });
         } else {
-          // Dynamically generate Official 2-Page Certificate PDF + Signed Verification QR Code
+          // Dynamically generate Official 2-Page Certificate PDF (Template A or Template B) + Signed QR Code
           const certResult = await generateCertificatePdf({
+            certificateType: certType,
             fullName: payload.fullName,
             internNumber: payload.internNumber,
             college: payload.college || 'Verified Institution',
@@ -250,7 +253,7 @@ export async function processOutboxJobsInternal(limit = 10) {
             internshipDuration: payload.internshipDuration || (payload.startDate && payload.endDate ? `${payload.startDate} to ${payload.endDate}` : '30 Days'),
             startDate: payload.startDate || null,
             endDate: payload.endDate || null,
-            projectTitle: payload.projectTitle || `${payload.domain || 'Internship'} Capstone Project`,
+            projectTitle: isParticipation ? '' : (payload.projectTitle || `${payload.domain || 'Internship'} Capstone Project`),
             issueDate: payload.issueDate || new Date(),
             registrationId: job.registration_id || null
           });
@@ -260,7 +263,7 @@ export async function processOutboxJobsInternal(limit = 10) {
 
           const safeName = (payload.fullName || 'Student').replace(/[^a-zA-Z0-9]/g, '_');
           attachments.push({
-            filename: `DAKH_Certificate_${safeName}.pdf`,
+            filename: `${isParticipation ? 'DAKH_Training_Participation_Certificate' : 'DAKH_Internship_Certificate'}_${safeName}.pdf`,
             content: certResult.pdfBuffer.toString('base64')
           });
         }
@@ -269,13 +272,21 @@ export async function processOutboxJobsInternal(limit = 10) {
           fullName: payload.fullName,
           internNumber: payload.internNumber,
           certificateId: resolvedCertificateId,
+          certificateType: certType,
+          upgradedFromParticipation: Boolean(payload.upgradedFromParticipation),
           domain: payload.domain,
           certificateLink: resolvedCertificateLink
         });
 
+        const emailSubject = isParticipation
+          ? `🎉 Official Internship Participation Certificate – DAKH EDU SOLUTIONS`
+          : payload.upgradedFromParticipation
+            ? `🎉 Upgraded Official Internship Completion Certificate – DAKH EDU SOLUTIONS`
+            : `🎉 Official Internship Completion Certificate – DAKH EDU SOLUTIONS`;
+
         const emailResult = await sendEmailWithRetry({
           to: payload.email,
-          subject: `🎉 Official Internship Completion Certificate – DAKH EDU SOLUTIONS`,
+          subject: emailSubject,
           html,
           attachments,
           idempotencyKey: `cert-${job.id}`

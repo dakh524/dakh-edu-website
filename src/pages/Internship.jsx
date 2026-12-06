@@ -1126,8 +1126,9 @@ const Internship = () => {
 
                     <div className="max-w-md mx-auto p-5 bg-white border border-slate-200 rounded-xl text-left space-y-3 text-sm text-gray-700 shadow-sm">
                       <div className="flex justify-between gap-3"><span className="text-xs text-gray-400 font-bold uppercase shrink-0">Intern Name:</span> <span className="font-bold text-right">{certificate.full_name}</span></div>
+                      <div className="flex justify-between gap-3 border-t border-slate-100 pt-2"><span className="text-xs text-gray-400 font-bold uppercase shrink-0">Certification:</span> <span className="font-bold text-right text-[#620866]">{certificate.certificationType || 'Internship Completion – Project Verified'}</span></div>
                       <div className="flex justify-between gap-3 border-t border-slate-100 pt-2"><span className="text-xs text-gray-400 font-bold uppercase shrink-0">Domain:</span> <span className="font-bold text-right">{certificate.domain}</span></div>
-                      {certificate.projectTitle && (
+                      {certificate.projectTitle && certificate.certificateType !== 'participation' && (
                         <div className="flex justify-between gap-3 border-t border-slate-100 pt-2"><span className="text-xs text-gray-400 font-bold uppercase shrink-0">Project:</span> <span className="font-bold text-right">{certificate.projectTitle}</span></div>
                       )}
                       <div className="flex justify-between gap-3 border-t border-slate-100 pt-2"><span className="text-xs text-gray-400 font-bold uppercase shrink-0">Certificate ID:</span> <span className="font-bold text-purple-700 font-mono">{certificate.certificateId || certificate.certificate_code}</span></div>

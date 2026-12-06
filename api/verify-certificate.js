@@ -1,5 +1,8 @@
 import { supabaseAdmin } from './_lib/supabaseServer.js';
 import {
+  CERTIFICATE_TYPES,
+  normalizeCertificateType,
+  getCertificationLabel,
   deriveCertificateId,
   deriveInternIdCandidates,
   verifySignedVerificationToken,
@@ -137,7 +140,7 @@ async function handleInternPortalPost(req, res) {
       });
     }
 
-    let outboxProjectTitle = null;
+    let outboxPayload = null;
     let outboxProcessedAt = null;
     if (registration?.id) {
       const { data: certOutbox } = await supabaseAdmin
@@ -151,10 +154,15 @@ async function handleInternPortalPost(req, res) {
         .maybeSingle();
 
       if (certOutbox) {
-        outboxProjectTitle = certOutbox.payload?.projectTitle || null;
+        outboxPayload = certOutbox.payload || null;
         outboxProcessedAt = certOutbox.processed_at || null;
       }
     }
+
+    const activeCertificateType = normalizeCertificateType(
+      outboxPayload?.certificateType || CERTIFICATE_TYPES.COMPLETION
+    );
+    const activeCertificationLabel = getCertificationLabel(activeCertificateType);
 
     const resolvedInternId = eligibility.internNumber;
     const resolvedCertificateId = deriveCertificateId(resolvedInternId);
@@ -169,12 +177,19 @@ async function handleInternPortalPost(req, res) {
       student?.duration ||
       (resolvedStart && resolvedEnd ? `${resolvedStart} to ${resolvedEnd}` : '30 Days');
     const resolvedProjectTitle =
-      student?.selected_project || outboxProjectTitle || `${resolvedDomain} Capstone Project`;
+      activeCertificateType === CERTIFICATE_TYPES.COMPLETION
+        ? (student?.selected_project || outboxPayload?.projectTitle || `${resolvedDomain} Capstone Project`)
+        : null;
     const resolvedIssueDate =
-      registration?.cert_email_sent_at || outboxProcessedAt || legacyCert?.created_at || new Date();
+      outboxPayload?.issueDate ||
+      registration?.cert_email_sent_at ||
+      outboxProcessedAt ||
+      legacyCert?.created_at ||
+      new Date();
 
     if (action === 'download') {
       const pdfResult = await generateCertificatePdf({
+        certificateType: activeCertificateType,
         fullName: resolvedName,
         internNumber: resolvedInternId,
         college: resolvedCollege,
@@ -183,15 +198,20 @@ async function handleInternPortalPost(req, res) {
         internshipDuration: resolvedDuration,
         startDate: resolvedStart,
         endDate: resolvedEnd,
-        projectTitle: resolvedProjectTitle,
+        projectTitle: resolvedProjectTitle || '',
         issueDate: resolvedIssueDate,
         registrationId: registration?.id || null
       });
 
       const safeName = resolvedName.replace(/[^a-zA-Z0-9]/g, '_');
+      const filePrefix =
+        activeCertificateType === CERTIFICATE_TYPES.PARTICIPATION
+          ? 'DAKH_Training_Participation_Certificate'
+          : 'DAKH_Internship_Certificate';
       res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `attachment; filename="DAKH_Certificate_${safeName}.pdf"`);
+      res.setHeader('Content-Disposition', `attachment; filename="${filePrefix}_${safeName}.pdf"`);
       res.setHeader('X-Certificate-ID', pdfResult.certificateId);
+      res.setHeader('X-Certificate-Type', activeCertificateType);
       return res.status(200).send(pdfResult.pdfBuffer);
     }
 
@@ -199,7 +219,8 @@ async function handleInternPortalPost(req, res) {
     try {
       verificationUrl = buildVerificationUrl({
         internId: resolvedInternId,
-        registrationId: registration?.id || null
+        registrationId: registration?.id || null,
+        certificateType: activeCertificateType
       });
     } catch {}
 
@@ -216,6 +237,8 @@ async function handleInternPortalPost(req, res) {
         endDate: resolvedEnd ? formatKolkataDate(resolvedEnd) : null,
         issueDate: formatKolkataDate(resolvedIssueDate),
         projectTitle: resolvedProjectTitle,
+        certificateType: activeCertificateType,
+        certificationType: activeCertificationLabel,
         internId: resolvedInternId,
         certificate_code: resolvedCertificateId,
         certificateId: resolvedCertificateId,
@@ -275,6 +298,7 @@ export default async function handler(req, res) {
   let lookupMode = 'manual';
   let candidateIds = [];
   let tokenRegistrationId = null;
+  let tokenCertificateType = null;
 
   if (rawToken) {
     lookupMode = 'qr_token';
@@ -288,6 +312,7 @@ export default async function handler(req, res) {
     }
     candidateIds = deriveInternIdCandidates(tokenCheck.internId);
     tokenRegistrationId = tokenCheck.registrationId || null;
+    tokenCertificateType = tokenCheck.certificateType || null;
   } else {
     if (rawId.length < 4 || rawId.length > 64) {
       return res.status(400).json({
@@ -406,8 +431,8 @@ export default async function handler(req, res) {
       });
     }
 
-    // 5. Read-only lookup of project title & issue date from latest CERTIFICATE_DISPATCH outbox job (if needed)
-    let outboxProjectTitle = null;
+    // 5. Read-only lookup of active certificate type, project title, upgrade/superseded metadata & issue date
+    let outboxPayload = null;
     let outboxProcessedAt = null;
     if (registration?.id) {
       const { data: certOutbox } = await supabaseAdmin
@@ -420,10 +445,22 @@ export default async function handler(req, res) {
         .limit(1)
         .maybeSingle();
       if (certOutbox) {
-        outboxProjectTitle = certOutbox.payload?.projectTitle || null;
+        outboxPayload = certOutbox.payload || null;
         outboxProcessedAt = certOutbox.processed_at || null;
       }
     }
+
+    const activeCertificateType = normalizeCertificateType(
+      outboxPayload?.certificateType || CERTIFICATE_TYPES.COMPLETION
+    );
+    const activeCertificationLabel = getCertificationLabel(activeCertificateType);
+
+    // Detect if the scanned QR token belongs to a previous Training Participation certificate
+    // that has since been superseded by an upgraded Project Completion certificate
+    const isSupersededQr =
+      lookupMode === 'qr_token' &&
+      tokenCertificateType === CERTIFICATE_TYPES.PARTICIPATION &&
+      activeCertificateType === CERTIFICATE_TYPES.COMPLETION;
 
     const resolvedInternId = eligibility.internNumber;
     const resolvedCertificateId = deriveCertificateId(resolvedInternId);
@@ -434,22 +471,31 @@ export default async function handler(req, res) {
       student?.duration ||
       (resolvedStart && resolvedEnd ? `${resolvedStart} to ${resolvedEnd}` : '30 Days');
     const resolvedIssueDate =
+      outboxPayload?.issueDate ||
       registration?.cert_email_sent_at ||
       outboxProcessedAt ||
       legacyCert?.created_at ||
       null;
     const resolvedProjectTitle =
-      student?.selected_project ||
-      outboxProjectTitle ||
-      `${registration?.domain || student?.domain || 'Internship'} Capstone Project`;
+      activeCertificateType === CERTIFICATE_TYPES.COMPLETION
+        ? (student?.selected_project || outboxPayload?.projectTitle || `${registration?.domain || student?.domain || 'Internship'} Capstone Project`)
+        : null;
 
     // Return ONLY verified public certificate details (no private phone, UTR, or personal email!)
     return res.status(200).json({
       verified: true,
       lookupMode,
+      superseded: isSupersededQr,
+      supersededNotice: isSupersededQr
+        ? 'This Training Participation Certificate has been superseded because the intern successfully completed and received approval for their final project. The active upgraded credential is displayed below.'
+        : null,
       certificate: {
         certificateId: resolvedCertificateId,
         internId: resolvedInternId,
+        certificateType: activeCertificateType,
+        certificationType: activeCertificationLabel,
+        upgradedFromParticipation: Boolean(outboxPayload?.upgradedFromParticipation || outboxPayload?.previousSuperseded),
+        previousSuperseded: outboxPayload?.previousSuperseded || null,
         studentName: registration?.full_name || student?.full_name || legacyCert?.full_name || 'Verified Intern',
         college: registration?.college || 'Verified Institution',
         department: registration?.department || null,
@@ -461,7 +507,7 @@ export default async function handler(req, res) {
         issueDate: resolvedIssueDate ? formatKolkataDate(resolvedIssueDate) : null,
         projectTitle: resolvedProjectTitle,
         organization: 'DAKH EDU SOLUTIONS',
-        status: 'Verified & Issued'
+        status: isSupersededQr ? 'Upgraded & Active (Previous Participation Superseded)' : 'Verified & Issued'
       }
     });
   } catch (err) {

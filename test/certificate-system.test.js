@@ -2,12 +2,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { PDFDocument } from 'pdf-lib';
 import {
+  CERTIFICATE_TYPES,
+  getCertificationLabel,
   deriveCertificateId,
   deriveInternIdCandidates,
   createSignedVerificationToken,
   verifySignedVerificationToken,
   buildVerificationUrl,
-  validateCertificateEligibility
+  validateCertificateEligibility,
+  evaluateDualCertificateEligibility
 } from '../api/_lib/certificateUtils.js';
 import { generateCertificatePdf } from '../api/_lib/certificatePdfGenerator.js';
 
@@ -175,6 +178,125 @@ await test('generateCertificatePdf emits validation warning when extreme text ca
   });
 
   assert.ok(res.warnings.length > 0, 'Expected overflow validation warning for extreme content');
+});
+
+// 7. Template B (Training Participation Certificate) PDF Generation & Dynamic Text Fitting
+await test('generateCertificatePdf generates valid 2-page Template B Training Participation PDF with QR and zero negative remarks', async () => {
+  const res = await generateCertificatePdf({
+    certificateType: CERTIFICATE_TYPES.PARTICIPATION,
+    fullName: 'Meenakshi Sundaram Natarajan',
+    internNumber: 'DES/INT/2026/0215',
+    college: 'Sri Sairam Engineering College (Autonomous), Chennai',
+    domain: 'AWS Cloud Foundations',
+    mode: 'Online',
+    internshipDuration: '30 Days',
+    startDate: '2026-11-01',
+    endDate: '2026-11-30',
+    issueDate: new Date('2026-12-06T06:00:00Z'),
+    registrationId: 'test-reg-0215',
+    secretOverride: TEST_SECRET
+  });
+
+  assert.equal(res.certificateType, 'participation');
+  assert.equal(res.certificationLabel, 'Internship Participation – Training Verified');
+  assert.equal(res.certificateId, 'DES/CERT/2026/0215');
+  assert.equal(res.warnings.length, 0);
+  assert.equal(res.layoutReport.page1.fits, true);
+
+  const tok = new URL(res.verificationUrl).searchParams.get('token');
+  const verifiedTok = verifySignedVerificationToken(tok, TEST_SECRET);
+  assert.equal(verifiedTok.valid, true);
+  assert.equal(verifiedTok.certificateType, 'participation');
+
+  const doc = await PDFDocument.load(res.pdfBuffer);
+  assert.equal(doc.getPageCount(), 2);
+
+  fs.writeFileSync('public/templates/sample_training_participation_certificate.pdf', res.pdfBuffer);
+});
+
+// 8. Backend Eligibility Enforcement (End Date Guard, Project Approval, Training Verification, Auto-Recommend & Upgrade)
+await test('evaluateDualCertificateEligibility blocks generation before internship end date', () => {
+  const reg = { status: 'Approved', intern_number: 'DES/INT/2026/0301', end_date: '2026-12-20' };
+  const student = { id: 's1', status: 'Active', progress_percentage: 80 };
+  const beforeEnd = evaluateDualCertificateEligibility({
+    registration: reg,
+    student,
+    requestedType: CERTIFICATE_TYPES.PARTICIPATION,
+    trainingVerified: true,
+    referenceDate: new Date('2026-12-06T06:00:00Z')
+  });
+  assert.equal(beforeEnd.eligible, false);
+  assert.equal(beforeEnd.code, 'INTERNSHIP_NOT_ENDED');
+});
+
+await test('evaluateDualCertificateEligibility enforces project approval, training verification, recommendations & upgrade flow', () => {
+  const reg = { status: 'Approved', intern_number: 'DES/INT/2026/0302', end_date: '2026-11-30', cert_email_status: null };
+  const student = { id: 's2', status: 'Active', progress_percentage: 60 };
+  const refDate = new Date('2026-12-06T06:00:00Z');
+
+  // Auto-recommends participation when training participated & no approved project
+  const rec = evaluateDualCertificateEligibility({
+    registration: reg,
+    student,
+    completedModulesCount: 2,
+    referenceDate: refDate
+  });
+  assert.equal(rec.recommendedType, 'participation');
+
+  // Blocks Completion if project is NOT approved
+  const blockComp = evaluateDualCertificateEligibility({
+    registration: reg,
+    student,
+    requestedType: CERTIFICATE_TYPES.COMPLETION,
+    projectApproved: false,
+    projectTitle: 'Some Project',
+    referenceDate: refDate
+  });
+  assert.equal(blockComp.eligible, false);
+  assert.equal(blockComp.code, 'PROJECT_NOT_APPROVED');
+
+  // Blocks Participation if training NOT verified (no LMS progress & checkbox false)
+  const blockPart = evaluateDualCertificateEligibility({
+    registration: reg,
+    student: { id: 's3', status: 'Active', progress_percentage: 0 },
+    completedModulesCount: 0,
+    requestedType: CERTIFICATE_TYPES.PARTICIPATION,
+    trainingVerified: false,
+    referenceDate: refDate
+  });
+  assert.equal(blockPart.eligible, false);
+  assert.equal(blockPart.code, 'TRAINING_NOT_VERIFIED');
+
+  // Allows Upgrade from Participation -> Completion once project is approved
+  const upgradeCheck = evaluateDualCertificateEligibility({
+    registration: { ...reg, cert_email_status: 'sent' },
+    student,
+    existingCertOutbox: { status: 'sent', payload: { certificateType: 'participation', trainingVerified: true } },
+    requestedType: CERTIFICATE_TYPES.COMPLETION,
+    projectApproved: true,
+    projectTitle: 'Verified Capstone App',
+    referenceDate: refDate
+  });
+  assert.equal(upgradeCheck.eligible, true);
+  assert.equal(upgradeCheck.isUpgrade, true);
+  assert.equal(upgradeCheck.code, 'ELIGIBLE_FOR_UPGRADE');
+
+  // Blocks Downgrade from Completion -> Participation
+  const downgradeBlock = evaluateDualCertificateEligibility({
+    registration: { ...reg, cert_email_status: 'sent' },
+    student: { ...student, status: 'Completed', selected_project: 'Verified Capstone App' },
+    existingCertOutbox: { status: 'sent', payload: { certificateType: 'completion' } },
+    requestedType: CERTIFICATE_TYPES.PARTICIPATION,
+    trainingVerified: true,
+    referenceDate: refDate
+  });
+  assert.equal(downgradeBlock.eligible, false);
+  assert.equal(downgradeBlock.code, 'ALREADY_COMPLETED');
+});
+
+await test('Certification labels match exact required strings', () => {
+  assert.equal(getCertificationLabel('completion'), 'Internship Completion – Project Verified');
+  assert.equal(getCertificationLabel('participation'), 'Internship Participation – Training Verified');
 });
 
 console.log(`\nResult: ${passed} passed, ${failed} failed\n`);

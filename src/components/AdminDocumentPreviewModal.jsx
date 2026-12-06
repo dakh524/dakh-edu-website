@@ -11,7 +11,11 @@ import {
   CheckCircle2,
   AlertTriangle,
   ExternalLink,
-  Calendar
+  Calendar,
+  ShieldCheck,
+  Sparkles,
+  ArrowUpCircle,
+  Lock
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
@@ -65,7 +69,10 @@ function deriveCertIdPreview(internNumber) {
  * Unified Admin-Only Document Editor & Live PDF Preview Modal
  * Supports:
  *  - docType === 'offer'       (Official 2-Page Offer Letter with Admin-editable Issue Date & all 11 fields)
- *  - docType === 'certificate' (Official 2-Page Completion Certificate with Admin-editable Issue Date, Project Title & QR)
+ *  - docType === 'certificate' (Dual-Template Official 2-Page Certificate Engine:
+ *      Template A: Internship Completion Certificate – Project Verified
+ *      Template B: Training Participation Certificate – Training Verified
+ *      with backend eligibility enforcement, auto-recommendation, and Participation -> Completion upgrade flow)
  */
 const AdminDocumentPreviewModal = ({
   reg,
@@ -77,6 +84,9 @@ const AdminDocumentPreviewModal = ({
   const blobUrlRef = useRef(null);
 
   const [form, setForm] = useState(() => ({
+    certificateType: 'completion', // 'completion' | 'participation'
+    projectApproved: false,
+    trainingVerified: false,
     fullName: reg?.full_name || '',
     internNumber: reg?.intern_number || '',
     college: reg?.college || '',
@@ -93,6 +103,9 @@ const AdminDocumentPreviewModal = ({
     projectTitle: `${reg?.domain || 'Internship'} Capstone Project`
   }));
 
+  const [eligibilityInfo, setEligibilityInfo] = useState(null);
+  const [loadingEligibility, setLoadingEligibility] = useState(!isOffer);
+
   const [previewUrl, setPreviewUrl] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState('');
@@ -100,7 +113,7 @@ const AdminDocumentPreviewModal = ({
   const [savingDb, setSavingDb] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [sendingEmail, setSendingEmail] = useState(false);
-  const [statusMessage, setStatusMessage] = useState(null); // { type: 'success'|'error', text, verificationUrl? }
+  const [statusMessage, setStatusMessage] = useState(null);
 
   // Cleanup blob URL on unmount
   useEffect(() => {
@@ -110,24 +123,6 @@ const AdminDocumentPreviewModal = ({
       }
     };
   }, []);
-
-  // Pre-load student's selected project title for Certificate mode
-  useEffect(() => {
-    if (isOffer || !reg?.id) return;
-    let active = true;
-    supabase
-      .from('students')
-      .select('selected_project')
-      .eq('registration_id', reg.id)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (active && data?.selected_project) {
-          setForm((prev) => ({ ...prev, projectTitle: data.selected_project }));
-        }
-      })
-      .catch(() => {});
-    return () => { active = false; };
-  }, [isOffer, reg?.id]);
 
   const updateField = (key, value) => {
     setForm((prev) => {
@@ -184,6 +179,9 @@ const AdminDocumentPreviewModal = ({
         },
         body: JSON.stringify({
           registrationId: reg.id,
+          certificateType: currentForm.certificateType,
+          projectApproved: currentForm.projectApproved,
+          trainingVerified: currentForm.trainingVerified,
           fullName: currentForm.fullName,
           internNumber: currentForm.internNumber,
           college: currentForm.college,
@@ -192,7 +190,7 @@ const AdminDocumentPreviewModal = ({
           internshipDuration: currentForm.internshipDuration,
           startDate: currentForm.startDate || null,
           endDate: currentForm.endDate || null,
-          projectTitle: currentForm.projectTitle,
+          projectTitle: currentForm.certificateType === 'completion' ? currentForm.projectTitle : '',
           issueDate: currentForm.issueDate || null,
           preview: modeFlag === 'preview',
           downloadOnly: modeFlag === 'download'
@@ -233,16 +231,65 @@ const AdminDocumentPreviewModal = ({
       setWarnings(nextWarnings);
     } catch (err) {
       setPreviewError(err.message || 'Unable to generate PDF preview.');
+      setPreviewUrl(null);
     } finally {
       setPreviewLoading(false);
     }
   }, [fetchPdfBlob, form]);
 
-  // Auto-generate initial live preview when modal opens
+  // Load backend eligibility & recommendation for Certificate mode, or auto-preview Offer Letter
   useEffect(() => {
-    handleRefreshPreview(form);
+    let active = true;
+    if (isOffer) {
+      handleRefreshPreview(form);
+      return () => { active = false; };
+    }
+
+    const loadEligibility = async () => {
+      setLoadingEligibility(true);
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        const res = await fetch(`/api/issue-certificate?id=${reg.id}&mode=eligibility`, {
+          headers: { Authorization: `Bearer ${session?.access_token || ''}` }
+        });
+        const data = await res.json().catch(() => ({}));
+        if (active && res.ok && data.success && data.eligibility) {
+          const el = data.eligibility;
+          setEligibilityInfo(el);
+
+          const defaultType =
+            el.recommendedType ||
+            el.currentIssuedType ||
+            (el.isProjectVerifiedInDb ? 'completion' : 'participation');
+
+          const nextForm = {
+            ...form,
+            certificateType: defaultType,
+            projectApproved: Boolean(el.isProjectVerifiedInDb),
+            trainingVerified: Boolean(el.isTrainingVerifiedInDb),
+            projectTitle: el.studentProjectTitle || form.projectTitle,
+            issueDate: el.existingIssueDate ? toInputDate(el.existingIssueDate, true) : form.issueDate
+          };
+          setForm(nextForm);
+
+          // Automatically render preview if currently eligible for the recommended type
+          if (el.endDatePassed && ((defaultType === 'completion' && nextForm.projectApproved) || (defaultType === 'participation' && nextForm.trainingVerified))) {
+            handleRefreshPreview(nextForm);
+          } else if (!el.endDatePassed) {
+            setPreviewError(el.recommendationReason || `Certificates cannot be generated before internship end date (${el.endDateYmd || 'pending'}).`);
+          }
+        }
+      } catch (err) {
+        if (active) setPreviewError(err.message || 'Unable to check certificate eligibility.');
+      } finally {
+        if (active) setLoadingEligibility(false);
+      }
+    };
+
+    loadEligibility();
+    return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [isOffer, reg.id]);
 
   const handleSaveToDb = async () => {
     setSavingDb(true);
@@ -298,7 +345,9 @@ const AdminDocumentPreviewModal = ({
       a.href = url;
       a.download = isOffer
         ? `DAKH_Offer_Letter_${safeName}.pdf`
-        : `DAKH_Certificate_${safeName}.pdf`;
+        : form.certificateType === 'participation'
+          ? `DAKH_Training_Participation_Certificate_${safeName}.pdf`
+          : `DAKH_Internship_Certificate_${safeName}.pdf`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -318,7 +367,6 @@ const AdminDocumentPreviewModal = ({
       const token = session?.access_token || '';
 
       if (isOffer) {
-        // 1. Save Admin's edited fields & Issue Date to DB first
         const saveRes = await fetch('/api/download-offer-letter', {
           method: 'POST',
           headers: {
@@ -347,7 +395,6 @@ const AdminDocumentPreviewModal = ({
           throw new Error(saveData.error || 'Failed to save Offer Letter details');
         }
 
-        // 2. Dispatch Stage 2 PAYMENT_APPROVED Offer Letter email with Admin's exact Issue Date & details
         const mailRes = await fetch('/api/resend-email', {
           method: 'POST',
           headers: {
@@ -381,7 +428,6 @@ const AdminDocumentPreviewModal = ({
         });
         if (onSuccess) onSuccess();
       } else {
-        // Certificate Mode: Approve project, persist edits + custom Issue Date, & dispatch Stage 4 email
         const res = await fetch('/api/issue-certificate', {
           method: 'POST',
           headers: {
@@ -390,6 +436,9 @@ const AdminDocumentPreviewModal = ({
           },
           body: JSON.stringify({
             registrationId: reg.id,
+            certificateType: form.certificateType,
+            projectApproved: form.projectApproved,
+            trainingVerified: form.trainingVerified,
             fullName: form.fullName,
             internNumber: form.internNumber,
             college: form.college,
@@ -398,7 +447,7 @@ const AdminDocumentPreviewModal = ({
             internshipDuration: form.internshipDuration,
             startDate: form.startDate || null,
             endDate: form.endDate || null,
-            projectTitle: form.projectTitle,
+            projectTitle: form.certificateType === 'completion' ? form.projectTitle : '',
             issueDate: form.issueDate || null,
             forceDespiteWarnings
           })
@@ -418,9 +467,23 @@ const AdminDocumentPreviewModal = ({
           throw new Error(data.error || 'Failed to issue & email Certificate');
         }
 
+        setEligibilityInfo((prev) =>
+          prev
+            ? {
+                ...prev,
+                currentIssuedType: data.certificateType,
+                previousSuperseded: data.previousSuperseded || prev.previousSuperseded
+              }
+            : prev
+        );
+
+        const upgradeText = data.upgradedFromParticipation
+          ? ' Previous Training Participation Certificate has been marked Superseded.'
+          : '';
+
         setStatusMessage({
           type: 'success',
-          text: `Certificate ${data.certificateId} (Issue Date: ${data.issueDate}) saved & emailed to ${reg.email}!`,
+          text: `${data.certificationLabel} (${data.certificateId}, Issue Date: ${data.issueDate}) issued & emailed to ${reg.email}!${upgradeText}`,
           verificationUrl: data.verificationUrl
         });
         if (onSuccess) onSuccess();
@@ -431,6 +494,13 @@ const AdminDocumentPreviewModal = ({
       setSendingEmail(false);
     }
   };
+
+  const isParticipationSelected = !isOffer && form.certificateType === 'participation';
+  const isUpgradeMode =
+    !isOffer &&
+    eligibilityInfo?.currentIssuedType === 'participation' &&
+    form.certificateType === 'completion';
+  const alreadyCompleted = !isOffer && eligibilityInfo?.currentIssuedType === 'completion';
 
   return (
     <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-5">
@@ -446,7 +516,7 @@ const AdminDocumentPreviewModal = ({
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="text-base sm:text-lg font-black text-slate-900 truncate">
-                  {isOffer ? 'Offer Letter Editor & Live PDF Preview' : 'Completion Certificate Editor & Live PDF Preview'}
+                  {isOffer ? 'Offer Letter Editor & Live PDF Preview' : 'Dynamic Certificate Generator & Live PDF Preview'}
                 </h3>
                 {!isOffer && form.internNumber && (
                   <span className="text-[11px] font-mono font-extrabold bg-purple-100 text-[#620866] px-2.5 py-0.5 rounded-full border border-purple-200">
@@ -455,7 +525,9 @@ const AdminDocumentPreviewModal = ({
                 )}
               </div>
               <p className="text-xs text-slate-500 font-medium truncate">
-                Edit any field including Issue Date, preview the real 2-page PDF live, then download or email.
+                {isOffer
+                  ? 'Edit any field including Issue Date, preview the real 2-page PDF live, then download or email.'
+                  : 'Choose Project Completion or Training Participation template, verify eligibility, preview live 2-page PDF, and issue.'}
               </p>
             </div>
           </div>
@@ -473,6 +545,170 @@ const AdminDocumentPreviewModal = ({
         <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0 overflow-hidden">
           {/* LEFT: Full Editable Fields Panel */}
           <div className="lg:col-span-5 border-b lg:border-b-0 lg:border-r border-slate-200 overflow-y-auto p-5 space-y-4 bg-slate-50/40">
+
+            {/* DUAL CERTIFICATE TEMPLATE SELECTOR & BACKEND ELIGIBILITY PANEL */}
+            {!isOffer && (
+              <div className="space-y-3">
+                {/* Backend Eligibility & Auto-Recommendation Banner */}
+                {loadingEligibility ? (
+                  <div className="p-3.5 rounded-2xl bg-purple-50/70 border border-purple-100 text-xs font-bold text-purple-800 flex items-center gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin text-purple-600" />
+                    Checking internship end date, LMS progress &amp; project status...
+                  </div>
+                ) : eligibilityInfo && (
+                  <div className={`p-3.5 rounded-2xl border text-xs space-y-1.5 ${
+                    !eligibilityInfo.endDatePassed
+                      ? 'bg-amber-50 border-amber-300 text-amber-900'
+                      : eligibilityInfo.canUpgradeToCompletion
+                        ? 'bg-indigo-50 border-indigo-200 text-indigo-900'
+                        : 'bg-purple-50/80 border-purple-200 text-purple-950'
+                  }`}>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="font-black flex items-center gap-1.5">
+                        {!eligibilityInfo.endDatePassed ? (
+                          <Lock className="w-3.5 h-3.5 text-amber-600" />
+                        ) : eligibilityInfo.canUpgradeToCompletion ? (
+                          <ArrowUpCircle className="w-3.5 h-3.5 text-indigo-600" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5 text-[#620866]" />
+                        )}
+                        {!eligibilityInfo.endDatePassed
+                          ? 'Certificate Locked Until End Date'
+                          : eligibilityInfo.recommendedType === 'completion'
+                            ? 'Recommended: Internship Completion Certificate'
+                            : 'Recommended: Training Participation Certificate'}
+                      </span>
+                      {eligibilityInfo.currentIssuedType && (
+                        <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-white border border-purple-200 text-purple-800 uppercase">
+                          Active: {eligibilityInfo.currentIssuedType === 'participation' ? 'Participation' : 'Completion'}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] font-medium leading-relaxed opacity-90">
+                      {eligibilityInfo.recommendationReason}
+                    </p>
+                    <div className="flex flex-wrap gap-2 pt-0.5 text-[10px] font-bold text-slate-600">
+                      <span className="bg-white/80 px-2 py-0.5 rounded border border-slate-200">
+                        End Date: {eligibilityInfo.endDateYmd || 'Not Set'}
+                      </span>
+                      <span className="bg-white/80 px-2 py-0.5 rounded border border-slate-200">
+                        Approved Projects: {eligibilityInfo.approvedSubmissionsCount || 0}
+                      </span>
+                      <span className="bg-white/80 px-2 py-0.5 rounded border border-slate-200">
+                        Completed Modules: {eligibilityInfo.completedModulesCount || 0}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Two Explicit Certificate Generation Options */}
+                <div className="space-y-2">
+                  <label className="block text-[11px] font-black uppercase tracking-wider text-slate-700">
+                    Select Certificate Type
+                  </label>
+                  <div className="grid grid-cols-1 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = { ...form, certificateType: 'completion' };
+                        setForm(next);
+                        setStatusMessage(null);
+                      }}
+                      className={`p-3 rounded-2xl border-2 text-left transition-all cursor-pointer ${
+                        form.certificateType === 'completion'
+                          ? 'border-[#620866] bg-purple-50/80 shadow-xs'
+                          : 'border-slate-200 bg-white hover:border-purple-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                          <ShieldCheck className="w-4 h-4 text-[#620866]" />
+                          Generate Internship Completion Certificate
+                        </span>
+                        {eligibilityInfo?.recommendedType === 'completion' && (
+                          <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                            Recommended
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500 font-medium mt-0.5">
+                        Template A • Project Verification Annexure • Requires submitted &amp; approved project.
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={alreadyCompleted}
+                      onClick={() => {
+                        const next = { ...form, certificateType: 'participation' };
+                        setForm(next);
+                        setStatusMessage(null);
+                      }}
+                      className={`p-3 rounded-2xl border-2 text-left transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                        form.certificateType === 'participation'
+                          ? 'border-orange-500 bg-orange-50/70 shadow-xs'
+                          : 'border-slate-200 bg-white hover:border-orange-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                          <Award className="w-4 h-4 text-orange-600" />
+                          Generate Training Participation Certificate
+                        </span>
+                        {eligibilityInfo?.recommendedType === 'participation' && (
+                          <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-orange-100 text-orange-800">
+                            Recommended
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500 font-medium mt-0.5">
+                        {alreadyCompleted
+                          ? 'Unavailable — intern already holds an active Project Completion Certificate.'
+                          : 'Template B • Training Verification Annexure • Training Participation Only (upgradeable later).'}
+                      </p>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Upgrade Notice when upgrading Participation -> Completion */}
+                {isUpgradeMode && (
+                  <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-[11px] font-bold flex items-start gap-2">
+                    <ArrowUpCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <span>
+                      <strong>Credential Upgrade Mode:</strong> Issuing this Completion Certificate will automatically mark the previous Training Participation Certificate as <strong>Superseded</strong> so only one active credential exists.
+                    </span>
+                  </div>
+                )}
+
+                {/* Verification Confirmation Checkbox (Backend Enforced!) */}
+                {form.certificateType === 'completion' ? (
+                  <label className="flex items-start gap-2.5 p-3 rounded-2xl bg-white border border-purple-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.projectApproved}
+                      onChange={(e) => updateField('projectApproved', e.target.checked)}
+                      className="w-4 h-4 mt-0.5 accent-[#620866]"
+                    />
+                    <span className="text-xs font-bold text-slate-800 leading-snug">
+                      Confirm final project has been submitted, reviewed, and approved by DAKH EDU SOLUTIONS.
+                    </span>
+                  </label>
+                ) : (
+                  <label className="flex items-start gap-2.5 p-3 rounded-2xl bg-white border border-orange-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.trainingVerified}
+                      onChange={(e) => updateField('trainingVerified', e.target.checked)}
+                      className="w-4 h-4 mt-0.5 accent-orange-500"
+                    />
+                    <span className="text-xs font-bold text-slate-800 leading-snug">
+                      Confirm intern actively participated in the DAKH training programme (verified participation).
+                    </span>
+                  </label>
+                )}
+              </div>
+            )}
+
             {/* Highlighted Admin Issue Date Control */}
             <div className="p-3.5 rounded-2xl bg-gradient-to-r from-purple-50 to-orange-50/70 border border-purple-200/80 space-y-2">
               <label className="text-[11px] font-black uppercase tracking-wider text-[#620866] flex items-center gap-1.5">
@@ -609,10 +845,10 @@ const AdminDocumentPreviewModal = ({
                 />
               </div>
 
-              {!isOffer && (
+              {!isOffer && !isParticipationSelected && (
                 <div className="sm:col-span-2">
                   <label className="block text-[11px] font-extrabold text-slate-600 uppercase mb-1">
-                    Verified Project Title (Page 2 Annexure)
+                    Verified Project Title (Page 2 Project Verification Annexure)
                   </label>
                   <input
                     type="text"
@@ -621,6 +857,13 @@ const AdminDocumentPreviewModal = ({
                     placeholder="e.g. Cloud-Native E-Commerce Dashboard"
                     className="w-full px-3 py-2.5 text-xs font-bold rounded-xl border border-slate-200 bg-white text-slate-900 focus:border-purple-500 outline-none"
                   />
+                </div>
+              )}
+
+              {!isOffer && isParticipationSelected && (
+                <div className="sm:col-span-2 p-3 rounded-xl bg-orange-50/70 border border-orange-200 text-[11px] text-orange-900 font-semibold">
+                  <strong>Page 2 Training Verification Annexure:</strong> Displays{' '}
+                  <span className="font-black">Certification Type: Training Participation Only</span> (no negative remarks).
                 </div>
               )}
             </div>
@@ -683,7 +926,13 @@ const AdminDocumentPreviewModal = ({
             <div className="px-4 py-2.5 bg-slate-900 border-b border-slate-700 flex items-center justify-between text-xs text-slate-300 shrink-0">
               <span className="font-bold flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-                Live 2-Page PDF Preview ({isOffer ? 'Offer Letter' : 'Completion Certificate + QR'})
+                Live 2-Page PDF Preview (
+                {isOffer
+                  ? 'Offer Letter'
+                  : isParticipationSelected
+                    ? 'Template B: Training Participation + QR'
+                    : 'Template A: Project Completion + QR'}
+                )
               </span>
               {previewUrl && (
                 <a
@@ -708,8 +957,8 @@ const AdminDocumentPreviewModal = ({
               {previewError ? (
                 <div className="p-6 max-w-md text-center space-y-3">
                   <AlertTriangle className="w-10 h-10 text-amber-400 mx-auto" />
-                  <p className="text-sm font-bold text-white">Preview Error</p>
-                  <p className="text-xs text-slate-300">{previewError}</p>
+                  <p className="text-sm font-bold text-white">Eligibility / Preview Notice</p>
+                  <p className="text-xs text-slate-300 leading-relaxed">{previewError}</p>
                   <button
                     type="button"
                     onClick={() => handleRefreshPreview()}
@@ -725,7 +974,9 @@ const AdminDocumentPreviewModal = ({
                   className="w-full h-full border-0 bg-white"
                 />
               ) : (
-                <p className="text-xs text-slate-400 font-semibold">Click &ldquo;Update Live PDF Preview&rdquo; to render PDF.</p>
+                <p className="text-xs text-slate-400 font-semibold px-6 text-center">
+                  Confirm verification checkbox and click &ldquo;Update Live PDF Preview&rdquo; to inspect both pages before issuing.
+                </p>
               )}
             </div>
           </div>
@@ -761,20 +1012,26 @@ const AdminDocumentPreviewModal = ({
               className={`px-5 py-2.5 rounded-xl text-white font-extrabold text-xs flex items-center gap-1.5 shadow-md transition-all cursor-pointer disabled:opacity-50 ${
                 isOffer
                   ? 'bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700'
-                  : 'bg-gradient-to-r from-[#620866] to-orange-500 hover:from-[#4f0653] hover:to-orange-600'
+                  : isParticipationSelected
+                    ? 'bg-gradient-to-r from-orange-500 to-[#620866] hover:from-orange-600 hover:to-[#4f0653]'
+                    : 'bg-gradient-to-r from-[#620866] to-orange-500 hover:from-[#4f0653] hover:to-orange-600'
               }`}
             >
               {sendingEmail ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  Sending Email...
+                  Issuing &amp; Sending Email...
                 </>
               ) : (
                 <>
                   <Send className="w-3.5 h-3.5" />
                   {isOffer
                     ? 'Save & Send Offer Letter Email'
-                    : (warnings.length > 0 ? 'Issue Anyway & Send Cert Email' : 'Save, Approve & Send Certificate Email')}
+                    : isUpgradeMode
+                      ? 'Upgrade to Completion Certificate & Email'
+                      : isParticipationSelected
+                        ? 'Issue Training Participation Certificate & Email'
+                        : 'Issue Internship Completion Certificate & Email'}
                 </>
               )}
             </button>

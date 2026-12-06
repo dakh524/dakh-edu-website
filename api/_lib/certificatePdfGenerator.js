@@ -2,21 +2,34 @@ import zlib from 'zlib';
 import QRCode from 'qrcode';
 import { PDFDocument, StandardFonts, rgb, PDFRawStream } from 'pdf-lib';
 import { CERTIFICATE_TEMPLATE_BASE64 } from './certificateTemplateBase64.js';
-import { deriveCertificateId, buildVerificationUrl } from './certificateUtils.js';
+import { TRAINING_CERTIFICATE_TEMPLATE_BASE64 } from './trainingCertificateTemplateBase64.js';
+import {
+  CERTIFICATE_TYPES,
+  normalizeCertificateType,
+  getCertificationLabel,
+  deriveCertificateId,
+  buildVerificationUrl
+} from './certificateUtils.js';
 import { formatKolkataDate } from './pdfGenerator.js';
 
 // DAKH Official Brand Colors (normalized 0..1 RGB matching template PDF streams)
-const COLOR_TEXT_DARK = rgb(0.133, 0.133, 0.133);      // #222222 body copy
-const COLOR_TEXT_SLATE = rgb(0.094, 0.129, 0.212);     // #182136 dates & table text
-const COLOR_DAKH_PURPLE = rgb(0.384, 0.031, 0.400);    // #620866 brand highlight purple
+const COLOR_TEXT_DARK = rgb(0.133, 0.133, 0.133);        // #222222 body copy
+const COLOR_TEXT_SLATE = rgb(0.094, 0.129, 0.212);       // #182136 dates & table text
+const COLOR_DAKH_PURPLE = rgb(0.384, 0.031, 0.400);      // #620866 brand highlight purple
 const COLOR_DAKH_DEEP_PURPLE = rgb(0.188, 0.082, 0.212); // #301536 DAKH EDU SOLUTIONS bold purple
 
 // Page 1 layout metrics (A4 Portrait: 595.28 x 841.89 pt)
+const PAGE1_WIDTH = 595.28;
 const PAGE1_CERT_ID_X = 160;
 const PAGE1_CERT_ID_Y = 597.6;
 const PAGE1_ISSUE_DATE_X = 160;
 const PAGE1_ISSUE_DATE_Y = 570.9;
 const PAGE1_HEADER_MAX_WIDTH = 395;
+
+// Page 1 Heading Region (replaces MCID 9 on Template B - Training Participation)
+// Original MCID 9 ("INTERNSHIP CERTIFICATE"): x=53.0, topY=688.5, baseline ~653.3
+const PAGE1_HEADING_BASELINE_Y = 655.0;
+const PAGE1_HEADING_MAX_WIDTH = 515.0;
 
 // Page 1 Dynamic Introductory Paragraph Canvas (replaces static MCID 14 & MCID 15)
 const PAGE1_INTRO_BOX = {
@@ -30,12 +43,11 @@ const PAGE1_INTRO_BOX = {
 };
 
 // Page 2 Exact Measured Table Cell Bounds (Information Column from SMask)
-// Vertical borders: [32.6, 86.48, 261.92, 563.31]
-// Horizontal borders: [532.20, 504.71, 477.84, 450.97, 424.73, 397.23, 370.36]
+// Identical across both Template A (Completion) and Template B (Training Participation)
 const PAGE2_INFO_COL_X = 270.0;
-const PAGE2_INFO_COL_MAX_WIDTH = 285.0; // 563.31 - 261.92 - 16.39 padding
+const PAGE2_INFO_COL_MAX_WIDTH = 285.0;
 
-const PAGE2_TABLE_ROWS = [
+const PAGE2_COMPLETION_ROWS = [
   { key: 'internName', label: 'Intern Name', topY: 532.20, bottomY: 504.71 },
   { key: 'college', label: 'College / Institution', topY: 504.71, bottomY: 477.84 },
   { key: 'domain', label: 'Internship Domain', topY: 477.84, bottomY: 450.97 },
@@ -43,6 +55,9 @@ const PAGE2_TABLE_ROWS = [
   { key: 'mode', label: 'Mode of Internship', topY: 424.73, bottomY: 397.23 },
   { key: 'projectTitle', label: 'Project Title', topY: 397.23, bottomY: 370.36 }
 ];
+
+// Row 6 on Template B is pre-printed with "Certification Type | Training Participation Only"
+const PAGE2_PARTICIPATION_ROWS = PAGE2_COMPLETION_ROWS.slice(0, 5);
 
 // Page 2 Exact Purple Corner Bracket Bounds (MCID 15: x 371.22..504.48, y 161.49..294.74)
 const PAGE2_QR_BOX = {
@@ -52,11 +67,10 @@ const PAGE2_QR_BOX = {
 };
 
 /**
- * Strip static blank-spaced introductory paragraph (MCID 14 and MCID 15) directly from Page 1
- * PDF content stream so the background image stays 100% pristine and we can dynamically flow
- * the complete introductory paragraph with zero overlap or white-box artifacts.
+ * Strip specific MCIDs directly from Page 1 PDF content stream so background artwork (/Im1)
+ * stays 100% pristine with zero white-box artifacts.
  */
-function stripStaticIntroFromPage1(pdfDoc, page1) {
+function stripMcidsFromPage1(pdfDoc, page1, mcidNumbers) {
   const contents = page1.node.Contents();
   const streamRefs = [];
 
@@ -81,11 +95,18 @@ function stripStaticIntroFromPage1(pdfDoc, page1) {
       text = stream.contents.toString('latin1');
     }
 
-    if (text.includes('/MCID 14>>BDC') || text.includes('/MCID 15>>BDC')) {
-      const cleaned = text
-        .replace(/\/P<<\/MCID 14>>BDC[\s\S]*?EMC/g, '')
-        .replace(/\/P<<\/MCID 15>>BDC[\s\S]*?EMC/g, '');
+    let cleaned = text;
+    let modified = false;
+    for (const num of mcidNumbers) {
+      const marker = `/MCID ${num}>>BDC`;
+      if (cleaned.includes(marker)) {
+        const re = new RegExp(`\\/P<<\\/MCID ${num}>>BDC[\\s\\S]*?EMC`, 'g');
+        cleaned = cleaned.replace(re, '');
+        modified = true;
+      }
+    }
 
+    if (modified) {
       const buf = Buffer.from(cleaned, 'latin1');
       stream.contents = wasDeflated ? zlib.deflateSync(buf) : buf;
     }
@@ -105,9 +126,6 @@ function sanitizePdfText(value) {
     .trim();
 }
 
-/**
- * Tokenize styled runs into word-level tokens while preserving spaces and exact styling.
- */
 function tokenizeStyledRuns(runs) {
   const tokens = [];
   for (const run of runs) {
@@ -124,10 +142,6 @@ function tokenizeStyledRuns(runs) {
   return tokens;
 }
 
-/**
- * Wrap styled tokens across lines using actual PDF font width measurements.
- * Never truncates text; handles ultra-long single unbroken strings by breaking safely at character boundary.
- */
 function layoutStyledParagraph(tokens, { maxWidth, fontSize, regularFont, boldFont }) {
   const lines = [];
   let currentLine = [];
@@ -139,7 +153,6 @@ function layoutStyledParagraph(tokens, { maxWidth, fontSize, regularFont, boldFo
   };
 
   const pushCurrentLine = () => {
-    // Trim trailing spaces on a line
     while (currentLine.length > 0 && currentLine[currentLine.length - 1].isSpace) {
       currentLine.pop();
     }
@@ -151,7 +164,6 @@ function layoutStyledParagraph(tokens, { maxWidth, fontSize, regularFont, boldFo
   };
 
   for (const token of tokens) {
-    // Skip leading whitespace at the start of a new line
     if (currentLine.length === 0 && token.isSpace) {
       continue;
     }
@@ -164,7 +176,6 @@ function layoutStyledParagraph(tokens, { maxWidth, fontSize, regularFont, boldFo
       continue;
     }
 
-    // If token itself is wider than the full line width, break it across characters (never truncate!)
     if (!token.isSpace && tokenWidth > maxWidth) {
       if (currentLine.length > 0) {
         pushCurrentLine();
@@ -187,7 +198,6 @@ function layoutStyledParagraph(tokens, { maxWidth, fontSize, regularFont, boldFo
       continue;
     }
 
-    // Normal wrap to next line
     pushCurrentLine();
     if (!token.isSpace) {
       currentLine.push(token);
@@ -199,10 +209,6 @@ function layoutStyledParagraph(tokens, { maxWidth, fontSize, regularFont, boldFo
   return lines;
 }
 
-/**
- * Fit a styled paragraph dynamically into a bounding box by adjusting font size as needed.
- * Returns { fontSize, lineHeight, lines, fits, totalHeight }.
- */
 export function fitStyledParagraph(runs, box, { regularFont, boldFont }) {
   const tokens = tokenizeStyledRuns(runs);
   const availableHeight = box.topY - box.bottomY;
@@ -234,9 +240,6 @@ export function fitStyledParagraph(runs, box, { regularFont, boldFont }) {
   return bestLayout;
 }
 
-/**
- * Wrap plain text into lines for a Page 2 table cell without truncating.
- */
 function wrapPlainText(text, maxWidth, font, fontSize) {
   const words = text.split(/\s+/).filter(Boolean);
   if (words.length === 0) return [''];
@@ -256,7 +259,6 @@ function wrapPlainText(text, maxWidth, font, fontSize) {
       current = '';
     }
 
-    // Handle single ultra-long unbroken word without truncating
     if (font.widthOfTextAtSize(word, fontSize) > maxWidth) {
       let chunk = '';
       for (const ch of word) {
@@ -277,14 +279,10 @@ function wrapPlainText(text, maxWidth, font, fontSize) {
   return lines;
 }
 
-/**
- * Dynamically fit text inside a Page 2 table cell (supports 1, 2, or 3 lines, auto font scaling, never truncates).
- */
 export function fitTableCellText(text, { maxWidth, cellHeight, font }) {
   const clean = sanitizePdfText(text) || '-';
-  const usableHeight = cellHeight - 4; // 2pt top + 2pt bottom safety margin
+  const usableHeight = cellHeight - 4;
 
-  // 1. Prefer crisp single-line fit from 11.5pt down to 10pt
   for (let size = 11.5; size >= 10.0; size = +(size - 0.5).toFixed(2)) {
     if (font.widthOfTextAtSize(clean, size) <= maxWidth) {
       return {
@@ -296,7 +294,6 @@ export function fitTableCellText(text, { maxWidth, cellHeight, font }) {
     }
   }
 
-  // 2. Wrap onto multiple lines (2 or 3 lines) from 9.5pt down to 6.5pt
   let best = null;
   for (let size = 9.5; size >= 6.5; size = +(size - 0.5).toFixed(2)) {
     const lines = wrapPlainText(clean, maxWidth, font, size);
@@ -311,9 +308,6 @@ export function fitTableCellText(text, { maxWidth, cellHeight, font }) {
   return best;
 }
 
-/**
- * Resolve normalized start/end dates & duration string cleanly.
- */
 function resolveCertificateDates(startDate, endDate, durationStr) {
   const formattedStart = startDate ? formatKolkataDate(startDate) : 'N/A';
   const formattedEnd = endDate ? formatKolkataDate(endDate) : 'N/A';
@@ -331,17 +325,22 @@ function resolveCertificateDates(startDate, endDate, durationStr) {
 }
 
 /**
- * Generate the Official 2-Page DAKH EDU SOLUTIONS Internship Completion Certificate PDF.
+ * Generate Official 2-Page DAKH EDU SOLUTIONS Certificate PDF (Dual-Template Engine).
  *
- * Features:
- *  - Dynamically derives Certificate ID (`DES/INT/...` -> `DES/CERT/...`) without storing in DB
- *  - Dynamically renders the entire Page 1 introductory paragraph with bold purple highlights,
- *    automatic word wrapping, font-metric width measurement, and auto font scaling (never truncates)
- *  - Dynamically fits all 6 Page 2 Project Verification Annexure table cells (multi-line & scaling)
- *  - Embeds a live HMAC-signed verification QR code centered inside Page 2's purple bracket frame
- *  - Returns validation warnings if any field cannot fit within available space
+ * Supports:
+ *  - Template A (`certificateType = 'completion'`):
+ *      DAKH_Final_Blank_Certificate.pdf
+ *      Heading: "INTERNSHIP CERTIFICATE" (preserved)
+ *      Page 2: Project Verification Annexure + Project Title
+ *
+ *  - Template B (`certificateType = 'participation'`):
+ *      DAKH_Training_Certificate_Template.pdf
+ *      Heading: "INTERNSHIP PARTICIPATION CERTIFICATE" (dynamically replaced in brand purple)
+ *      Page 1 wording: Training participation wording (zero negative remarks)
+ *      Page 2: Training Verification Annexure + Certification Type: Training Participation Only
  */
 export async function generateCertificatePdf({
+  certificateType = CERTIFICATE_TYPES.COMPLETION,
   fullName,
   internNumber,
   college,
@@ -350,19 +349,22 @@ export async function generateCertificatePdf({
   internshipDuration = '30 Days',
   startDate,
   endDate,
-  projectTitle,
+  projectTitle = '',
   issueDate = new Date(),
   registrationId = null,
   verifyBaseUrl = null,
   secretOverride = null
 }) {
+  const normalizedType = normalizeCertificateType(certificateType);
+  const isParticipation = normalizedType === CERTIFICATE_TYPES.PARTICIPATION;
+
   // 1. Validate mandatory inputs
   const missing = [];
   if (!sanitizePdfText(fullName)) missing.push('fullName');
   if (!sanitizePdfText(internNumber)) missing.push('internNumber');
   if (!sanitizePdfText(college)) missing.push('college');
   if (!sanitizePdfText(domain)) missing.push('domain');
-  if (!sanitizePdfText(projectTitle)) missing.push('projectTitle');
+  if (!isParticipation && !sanitizePdfText(projectTitle)) missing.push('projectTitle');
 
   if (missing.length > 0) {
     throw new Error(`Cannot generate Certificate PDF. Missing required fields: ${missing.join(', ')}`);
@@ -387,10 +389,11 @@ export async function generateCertificatePdf({
     internshipDuration
   );
 
-  // 2. Build signed verification URL & QR Code PNG
+  // 2. Build signed verification URL (includes certificateType claim) & QR Code PNG
   const verificationUrl = buildVerificationUrl({
     internId: cleanInternId,
     registrationId,
+    certificateType: normalizedType,
     baseUrl: verifyBaseUrl,
     secretOverride
   });
@@ -406,19 +409,43 @@ export async function generateCertificatePdf({
     }
   });
 
-  // 3. Load 2-page blank certificate template
-  const templateBytes = Buffer.from(CERTIFICATE_TEMPLATE_BASE64, 'base64');
+  // 3. Load appropriate official 2-page PDF template
+  const templateBase64 = isParticipation
+    ? TRAINING_CERTIFICATE_TEMPLATE_BASE64
+    : CERTIFICATE_TEMPLATE_BASE64;
+  const templateBytes = Buffer.from(templateBase64, 'base64');
   const pdfDoc = await PDFDocument.load(templateBytes);
   const [page1, page2] = pdfDoc.getPages();
 
-  // Strip old static blank-spaced paragraph on Page 1 so dynamic paragraph renders cleanly
-  stripStaticIntroFromPage1(pdfDoc, page1);
+  // Strip old static blank-spaced paragraph on Page 1; for Template B also strip MCID 9 ("INTERNSHIP CERTIFICATE")
+  stripMcidsFromPage1(pdfDoc, page1, isParticipation ? [9, 14, 15] : [14, 15]);
 
   const regularFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const boldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
 
   const warnings = [];
-  const layoutReport = { page1: {}, page2: {} };
+  const layoutReport = { certificateType: normalizedType, page1: {}, page2: {} };
+
+  // =========================================================================
+  // PAGE 1: Heading override for Template B ("INTERNSHIP PARTICIPATION CERTIFICATE")
+  // =========================================================================
+  if (isParticipation) {
+    const headingText = 'INTERNSHIP PARTICIPATION CERTIFICATE';
+    let headingSize = 24.5;
+    while (boldFont.widthOfTextAtSize(headingText, headingSize) > PAGE1_HEADING_MAX_WIDTH && headingSize > 16) {
+      headingSize -= 0.5;
+    }
+    const headingWidth = boldFont.widthOfTextAtSize(headingText, headingSize);
+    const headingX = (PAGE1_WIDTH - headingWidth) / 2;
+
+    page1.drawText(headingText, {
+      x: headingX,
+      y: PAGE1_HEADING_BASELINE_Y,
+      size: headingSize,
+      font: boldFont,
+      color: COLOR_DAKH_PURPLE
+    });
+  }
 
   // =========================================================================
   // PAGE 1: Header Fields (Certificate ID & Date of Issue)
@@ -444,21 +471,35 @@ export async function generateCertificatePdf({
   });
 
   // =========================================================================
-  // PAGE 1: Dynamic Rich-Text Introductory Paragraph (Mandatory Dynamic Fitting)
+  // PAGE 1: Dynamic Rich-Text Introductory Paragraph
   // =========================================================================
-  const introRuns = [
-    { text: 'This is to certify that ', bold: false, color: COLOR_TEXT_DARK },
-    { text: cleanName, bold: true, color: COLOR_DAKH_PURPLE },
-    { text: ' has successfully completed an internship in ', bold: false, color: COLOR_TEXT_DARK },
-    { text: cleanDomain, bold: true, color: COLOR_DAKH_PURPLE },
-    { text: ' at ', bold: false, color: COLOR_TEXT_DARK },
-    { text: 'DAKH EDU SOLUTIONS', bold: true, color: COLOR_DAKH_DEEP_PURPLE },
-    { text: ' from ', bold: false, color: COLOR_TEXT_DARK },
-    { text: formattedStart, bold: true, color: COLOR_TEXT_SLATE },
-    { text: ' to ', bold: false, color: COLOR_TEXT_DARK },
-    { text: formattedEnd, bold: true, color: COLOR_TEXT_SLATE },
-    { text: '.', bold: false, color: COLOR_TEXT_DARK }
-  ];
+  const introRuns = isParticipation
+    ? [
+        { text: 'This is to certify that ', bold: false, color: COLOR_TEXT_DARK },
+        { text: cleanName, bold: true, color: COLOR_DAKH_PURPLE },
+        { text: ' has actively participated in the internship training programme in ', bold: false, color: COLOR_TEXT_DARK },
+        { text: cleanDomain, bold: true, color: COLOR_DAKH_PURPLE },
+        { text: ' at ', bold: false, color: COLOR_TEXT_DARK },
+        { text: 'DAKH EDU SOLUTIONS', bold: true, color: COLOR_DAKH_DEEP_PURPLE },
+        { text: ' from ', bold: false, color: COLOR_TEXT_DARK },
+        { text: formattedStart, bold: true, color: COLOR_TEXT_SLATE },
+        { text: ' to ', bold: false, color: COLOR_TEXT_DARK },
+        { text: formattedEnd, bold: true, color: COLOR_TEXT_SLATE },
+        { text: '.', bold: false, color: COLOR_TEXT_DARK }
+      ]
+    : [
+        { text: 'This is to certify that ', bold: false, color: COLOR_TEXT_DARK },
+        { text: cleanName, bold: true, color: COLOR_DAKH_PURPLE },
+        { text: ' has successfully completed an internship in ', bold: false, color: COLOR_TEXT_DARK },
+        { text: cleanDomain, bold: true, color: COLOR_DAKH_PURPLE },
+        { text: ' at ', bold: false, color: COLOR_TEXT_DARK },
+        { text: 'DAKH EDU SOLUTIONS', bold: true, color: COLOR_DAKH_DEEP_PURPLE },
+        { text: ' from ', bold: false, color: COLOR_TEXT_DARK },
+        { text: formattedStart, bold: true, color: COLOR_TEXT_SLATE },
+        { text: ' to ', bold: false, color: COLOR_TEXT_DARK },
+        { text: formattedEnd, bold: true, color: COLOR_TEXT_SLATE },
+        { text: '.', bold: false, color: COLOR_TEXT_DARK }
+      ];
 
   const introLayout = fitStyledParagraph(introRuns, PAGE1_INTRO_BOX, { regularFont, boldFont });
   layoutReport.page1 = {
@@ -473,7 +514,6 @@ export async function generateCertificatePdf({
     );
   }
 
-  // Vertically balance the paragraph inside the available region [bottomY..topY]
   const availableIntroHeight = PAGE1_INTRO_BOX.topY - PAGE1_INTRO_BOX.bottomY;
   const verticalOffset = Math.max(0, (availableIntroHeight - introLayout.totalHeight) / 2);
   let cursorY = PAGE1_INTRO_BOX.topY - verticalOffset - introLayout.fontSize;
@@ -495,8 +535,9 @@ export async function generateCertificatePdf({
   }
 
   // =========================================================================
-  // PAGE 2: Project Verification Annexure Table (Dynamic Multi-Line Fitting)
+  // PAGE 2: Verification Annexure Table (Dynamic Multi-Line Fitting)
   // =========================================================================
+  const tableRows = isParticipation ? PAGE2_PARTICIPATION_ROWS : PAGE2_COMPLETION_ROWS;
   const rowValues = {
     internName: cleanName,
     college: cleanCollege,
@@ -506,7 +547,7 @@ export async function generateCertificatePdf({
     projectTitle: cleanProjectTitle
   };
 
-  for (const row of PAGE2_TABLE_ROWS) {
+  for (const row of tableRows) {
     const cellHeight = row.topY - row.bottomY;
     const val = rowValues[row.key];
     const isPrimaryBold = row.key === 'internName' || row.key === 'projectTitle';
@@ -530,7 +571,6 @@ export async function generateCertificatePdf({
       );
     }
 
-    // Center the block vertically inside [row.bottomY .. row.topY]
     const totalBlockHeight = cellLayout.lines.length * cellLayout.lineHeight;
     const cellMidY = (row.topY + row.bottomY) / 2;
     const firstBaselineY = cellMidY + totalBlockHeight / 2 - cellLayout.fontSize * 0.88;
@@ -557,10 +597,11 @@ export async function generateCertificatePdf({
     height: PAGE2_QR_BOX.size
   });
 
-  // 4. Save PDF
   const pdfBytes = await pdfDoc.save();
   return {
     pdfBuffer: Buffer.from(pdfBytes),
+    certificateType: normalizedType,
+    certificationLabel: getCertificationLabel(normalizedType),
     certificateId,
     internId: cleanInternId,
     verificationUrl,

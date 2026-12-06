@@ -270,6 +270,49 @@ const VerifyCertificate = () => {
 
                 {/* Verified Details Body */}
                 <div className="p-6 sm:p-8 space-y-6">
+                  {/* Superseded Previous Participation Notice (if older QR was scanned after upgrade) */}
+                  {result.superseded && result.supersededNotice && (
+                    <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 text-xs sm:text-sm font-semibold flex items-start gap-3">
+                      <Award className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                      <div>
+                        <div className="font-black text-amber-900 uppercase tracking-wider text-[11px] mb-0.5">
+                          Previous Training Participation Certificate Superseded
+                        </div>
+                        <p className="leading-relaxed">{result.supersededNotice}</p>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Official Certification Type Banner */}
+                  <div className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${
+                    result.certificate.certificateType === 'participation'
+                      ? 'bg-gradient-to-r from-orange-50 to-purple-50/70 border-orange-200'
+                      : 'bg-gradient-to-r from-purple-50 to-emerald-50/60 border-purple-200'
+                  }`}>
+                    <div className="flex items-center gap-3">
+                      <div className={`p-2.5 rounded-xl bg-white shadow-xs ${
+                        result.certificate.certificateType === 'participation' ? 'text-orange-600' : 'text-[#620866]'
+                      }`}>
+                        <Award className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          Certification Type
+                        </div>
+                        <div className="text-sm sm:text-base font-black text-slate-900">
+                          {result.certificate.certificationType || 'Internship Completion – Project Verified'}
+                        </div>
+                      </div>
+                    </div>
+                    <span className={`px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wider border ${
+                      result.certificate.certificateType === 'participation'
+                        ? 'bg-orange-100 text-orange-800 border-orange-200'
+                        : 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                    }`}>
+                      {result.certificate.certificateType === 'participation' ? 'Training Verified' : 'Project Verified'}
+                    </span>
+                  </div>
+
                   {/* Highlights Row */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="p-4 rounded-2xl bg-purple-50/70 border border-purple-100 flex items-start gap-3">
@@ -286,19 +329,35 @@ const VerifyCertificate = () => {
                       </div>
                     </div>
 
-                    <div className="p-4 rounded-2xl bg-orange-50/70 border border-orange-100 flex items-start gap-3">
-                      <div className="p-2 rounded-xl bg-white text-orange-600 shadow-xs">
-                        <FolderGit2 className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-orange-700/80">
-                          Verified Project Title
+                    {result.certificate.certificateType === 'participation' ? (
+                      <div className="p-4 rounded-2xl bg-orange-50/70 border border-orange-100 flex items-start gap-3">
+                        <div className="p-2 rounded-xl bg-white text-orange-600 shadow-xs">
+                          <ShieldCheck className="w-4 h-4" />
                         </div>
-                        <div className="text-sm font-black text-slate-900 mt-0.5">
-                          {result.certificate.projectTitle}
+                        <div>
+                          <div className="text-[11px] font-bold uppercase tracking-wider text-orange-700/80">
+                            Verification Annexure
+                          </div>
+                          <div className="text-sm font-black text-slate-900 mt-0.5">
+                            Training Participation Only
+                          </div>
                         </div>
                       </div>
-                    </div>
+                    ) : (
+                      <div className="p-4 rounded-2xl bg-orange-50/70 border border-orange-100 flex items-start gap-3">
+                        <div className="p-2 rounded-xl bg-white text-orange-600 shadow-xs">
+                          <FolderGit2 className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <div className="text-[11px] font-bold uppercase tracking-wider text-orange-700/80">
+                            Verified Project Title
+                          </div>
+                          <div className="text-sm font-black text-slate-900 mt-0.5">
+                            {result.certificate.projectTitle}
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Structured Credential Grid */}
