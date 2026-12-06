@@ -1,6 +1,26 @@
 import { generateOfferLetterPdf } from './_lib/pdfGenerator.js';
 import { supabaseAdmin } from './_lib/supabaseServer.js';
 
+async function isAdminUser(user) {
+  if (!user) return false;
+  const allowedAdmins = [
+    process.env.VITE_ADMIN_EMAIL,
+    'ceo@dakhedusolutions.in',
+    'dakhedusolution@gmail.com',
+    'admin@dakhedusolutions.in'
+  ].filter(Boolean);
+
+  if (allowedAdmins.includes(user.email)) return true;
+
+  const { data: tm } = await supabaseAdmin
+    .from('team_members')
+    .select('role')
+    .eq('email', user.email)
+    .maybeSingle();
+
+  return Boolean(tm && ['admin', 'ceo', 'superadmin'].includes(tm.role?.toLowerCase()));
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'GET' && req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
@@ -18,7 +38,8 @@ export default async function handler(req, res) {
       return res.status(401).json({ error: 'Unauthorized: invalid token' });
     }
 
-    const regId = req.query.id || req.body?.id;
+    const body = req.body || {};
+    const regId = req.query.id || body.id || body.registrationId;
     if (!regId) {
       return res.status(400).json({ error: 'Missing registration id parameter' });
     }
@@ -33,31 +54,141 @@ export default async function handler(req, res) {
       return res.status(404).json({ error: 'Registration not found' });
     }
 
-    // Prepare duration
-    const duration = reg.internship_duration || (reg.start_date && reg.end_date ? `${reg.start_date} to ${reg.end_date}` : '30 Days');
+    const userIsAdmin = await isAdminUser(user);
+
+    // Allow Admin overrides for live preview, custom Issue Date, and full field editing
+    const overrides = userIsAdmin ? body : {};
+    const resolvedFullName = (overrides.fullName ?? reg.full_name ?? '').trim();
+    const resolvedInternNumber = (
+      overrides.internNumber ??
+      reg.intern_number ??
+      `DES/INT/2026/${Math.floor(1000 + Math.random() * 9000)}`
+    ).trim();
+    const resolvedCollege = (overrides.college ?? reg.college ?? '').trim();
+    const resolvedDepartment = (overrides.department ?? reg.department ?? '').trim();
+    const resolvedDomain = (overrides.domain ?? reg.domain ?? '').trim();
+    const resolvedMode = (overrides.mode ?? reg.mode ?? 'Online').trim();
+    const resolvedStartDate = overrides.startDate !== undefined ? (overrides.startDate || null) : (reg.start_date || null);
+    const resolvedEndDate = overrides.endDate !== undefined ? (overrides.endDate || null) : (reg.end_date || null);
+    const resolvedDuration = (
+      overrides.internshipDuration ??
+      reg.internship_duration ??
+      (resolvedStartDate && resolvedEndDate ? `${resolvedStartDate} to ${resolvedEndDate}` : '30 Days')
+    ).trim();
+    const resolvedApplicationDate =
+      overrides.dateOfApplication || req.query.dateOfApplication || reg.created_at || new Date();
+    const resolvedIssueDate =
+      overrides.issueDate || req.query.issueDate || reg.approval_email_sent_at || new Date();
+
+    // Optional: Save Admin's edited fields back to registrations & students tables
+    if (req.method === 'POST' && body.saveToDb && userIsAdmin) {
+      const regUpdate = {
+        full_name: resolvedFullName,
+        intern_number: resolvedInternNumber,
+        college: resolvedCollege,
+        department: resolvedDepartment,
+        domain: resolvedDomain,
+        internship_duration: resolvedDuration,
+        start_date: resolvedStartDate,
+        end_date: resolvedEndDate
+      };
+      if (overrides.email !== undefined && String(overrides.email).trim()) {
+        regUpdate.email = String(overrides.email).trim();
+      }
+      if (overrides.phone !== undefined) {
+        regUpdate.phone = String(overrides.phone).trim();
+      }
+      if (overrides.yearOfStudy !== undefined) {
+        regUpdate.year_of_study = String(overrides.yearOfStudy).trim();
+      }
+      if (overrides.planName !== undefined) {
+        regUpdate.plan_name = String(overrides.planName).trim();
+      }
+      if (overrides.planPrice !== undefined) {
+        regUpdate.plan_price = String(overrides.planPrice).trim();
+      }
+      if (overrides.utrNumber !== undefined) {
+        regUpdate.utr_number = String(overrides.utrNumber).trim();
+      }
+      if (overrides.referralCode !== undefined) {
+        regUpdate.referral_code = String(overrides.referralCode).trim() || null;
+      }
+      if (overrides.status && ['Pending', 'Approved'].includes(overrides.status)) {
+        regUpdate.status = overrides.status;
+      }
+      if (overrides.dateOfApplication) {
+        const parsedApp = new Date(overrides.dateOfApplication);
+        if (!isNaN(parsedApp.getTime())) {
+          regUpdate.created_at = parsedApp.toISOString();
+        }
+      }
+      if (overrides.issueDate) {
+        const parsedIssue = new Date(overrides.issueDate);
+        if (!isNaN(parsedIssue.getTime())) {
+          regUpdate.approval_email_sent_at = parsedIssue.toISOString();
+        }
+      }
+
+      const { error: updErr } = await supabaseAdmin
+        .from('registrations')
+        .update(regUpdate)
+        .eq('id', regId);
+
+      if (updErr) {
+        return res.status(500).json({ error: 'Failed to save registration changes: ' + updErr.message });
+      }
+
+      // Sync linked student row if present
+      const { data: studentRow } = await supabaseAdmin
+        .from('students')
+        .select('id')
+        .eq('registration_id', regId)
+        .maybeSingle();
+
+      if (studentRow?.id) {
+        await supabaseAdmin
+          .from('students')
+          .update({
+            full_name: resolvedFullName,
+            ...(regUpdate.email ? { email: regUpdate.email } : {}),
+            intern_number: resolvedInternNumber,
+            domain: resolvedDomain,
+            duration: resolvedDuration,
+            start_date: resolvedStartDate,
+            end_date: resolvedEndDate
+          })
+          .eq('id', studentRow.id);
+      }
+
+      if (body.saveOnly) {
+        return res.status(200).json({ success: true, message: 'Registration details saved successfully.' });
+      }
+    }
 
     const pdfBuffer = await generateOfferLetterPdf({
-      fullName: reg.full_name,
-      internNumber: reg.intern_number || `DES/INT/2026/${Math.floor(1000 + Math.random() * 9000)}`,
-      college: reg.college,
-      department: reg.department,
-      domain: reg.domain,
-      mode: reg.mode || 'Online',
-      internshipDuration: duration,
-      startDate: reg.start_date || null,
-      endDate: reg.end_date || null,
-      dateOfApplication: reg.created_at || new Date(),
-      issueDate: new Date()
+      fullName: resolvedFullName,
+      internNumber: resolvedInternNumber,
+      college: resolvedCollege,
+      department: resolvedDepartment,
+      domain: resolvedDomain,
+      mode: resolvedMode,
+      internshipDuration: resolvedDuration,
+      startDate: resolvedStartDate,
+      endDate: resolvedEndDate,
+      dateOfApplication: resolvedApplicationDate,
+      issueDate: resolvedIssueDate
     });
 
-    const safeName = (reg.full_name || 'Intern').replace(/[^a-zA-Z0-9]/g, '_');
+    const safeName = (resolvedFullName || 'Intern').replace(/[^a-zA-Z0-9]/g, '_');
     const filename = `DAKH_Offer_Letter_${safeName}.pdf`;
+    const isInline = body.inline === true || req.query.inline === '1';
 
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Disposition', `${isInline ? 'inline' : 'attachment'}; filename="${filename}"`);
+    res.setHeader('Cache-Control', 'no-store');
     return res.status(200).send(pdfBuffer);
   } catch (err) {
-    console.error('Error generating offer letter download:', err);
+    console.error('Error generating offer letter:', err);
     return res.status(500).json({ error: err.message || 'Failed to generate offer letter' });
   }
 }

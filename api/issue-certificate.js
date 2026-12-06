@@ -4,14 +4,15 @@ import { generateCertificatePdf } from './_lib/certificatePdfGenerator.js';
 import { validateCertificateEligibility } from './_lib/certificateUtils.js';
 
 /**
- * POST /api/issue-certificate
+ * GET /api/issue-certificate?id=<registrationId>
+ *   Admin-only on-demand 2-page Certificate PDF download.
  *
- * Admin-only endpoint to approve an intern's project completion & automatically:
- *   1. Validate Admin role, registration approval, and assigned Intern ID.
- *   2. Mark existing student record as Completed & record confirmed Project Title (existing columns only).
- *   3. Pre-validate dynamic text fitting & generate the official 2-page Certificate PDF + signed QR code.
- *   4. Enqueue & immediately dispatch Stage 4 Email (CERTIFICATE_DISPATCH) with the PDF attached
- *      and signed verification link included (no PDF/QR/Certificate ID stored in Supabase).
+ * POST /api/issue-certificate
+ *   Admin-only endpoint supporting:
+ *     - preview: true      -> Live 2-page PDF preview (inline) with Admin's custom fields & Issue Date (no DB writes, no email)
+ *     - downloadOnly: true -> Download custom-edited 2-page PDF immediately (no email)
+ *     - default            -> Save any edited fields (including custom Issue Date), mark student Completed,
+ *                             and dispatch Stage 4 Email (CERTIFICATE_DISPATCH) with the exact 2-page PDF + signed QR!
  */
 export default async function handler(req, res) {
   if (req.method !== 'POST' && req.method !== 'GET') {
@@ -55,13 +56,19 @@ export default async function handler(req, res) {
 
     if (!isAdmin) {
       res.setHeader('Content-Type', 'application/json');
-      return res.status(403).json({ success: false, error: 'Forbidden: Only Administrators can issue or download completion certificates.' });
+      return res.status(403).json({
+        success: false,
+        error: 'Forbidden: Only Administrators can issue, preview, or download completion certificates.'
+      });
     }
 
+    // =========================================================================
     // GET: Admin-only on-demand Official 2-Page Certificate PDF Download
+    // =========================================================================
     if (req.method === 'GET') {
       const regId = req.query?.id;
       const overrideProjectTitle = (req.query?.projectTitle || '').trim();
+      const overrideIssueDate = (req.query?.issueDate || '').trim();
       if (!regId) {
         res.setHeader('Content-Type', 'application/json');
         return res.status(400).json({ error: 'Missing registration id parameter' });
@@ -129,7 +136,12 @@ export default async function handler(req, res) {
         student?.duration ||
         (reg.start_date && reg.end_date ? `${reg.start_date} to ${reg.end_date}` : '30 Days');
 
-      const issueDate = reg.cert_email_sent_at || certOutbox?.processed_at || new Date();
+      const issueDate =
+        overrideIssueDate ||
+        certOutbox?.payload?.issueDate ||
+        reg.cert_email_sent_at ||
+        certOutbox?.processed_at ||
+        new Date();
 
       const result = await generateCertificatePdf({
         fullName: reg.full_name,
@@ -147,22 +159,40 @@ export default async function handler(req, res) {
 
       const safeName = (reg.full_name || 'Intern').replace(/[^a-zA-Z0-9]/g, '_');
       res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `attachment; filename="DAKH_Certificate_${safeName}.pdf"`);
+      res.setHeader('Content-Disposition', `${req.query.inline === '1' ? 'inline' : 'attachment'}; filename="DAKH_Certificate_${safeName}.pdf"`);
       res.setHeader('X-Certificate-ID', result.certificateId);
+      res.setHeader('Cache-Control', 'no-store');
       if (result.warnings.length > 0) {
         res.setHeader('X-Certificate-Warnings', encodeURIComponent(JSON.stringify(result.warnings)));
       }
       return res.status(200).send(result.pdfBuffer);
     }
 
-    res.setHeader('Content-Type', 'application/json');
+    // =========================================================================
+    // POST: Live Preview / Custom Download / Approve & Issue Certificate
+    // =========================================================================
+    const {
+      registrationId,
+      fullName,
+      internNumber,
+      college,
+      domain,
+      mode,
+      internshipDuration,
+      startDate,
+      endDate,
+      projectTitle,
+      issueDate,
+      preview = false,
+      downloadOnly = false,
+      forceDespiteWarnings = false
+    } = req.body || {};
 
-    const { registrationId, projectTitle, forceDespiteWarnings = false } = req.body || {};
     if (!registrationId) {
+      res.setHeader('Content-Type', 'application/json');
       return res.status(400).json({ success: false, error: 'Missing registrationId' });
     }
 
-    // 2. Load registration & existing student record
     const { data: reg, error: regErr } = await supabaseAdmin
       .from('registrations')
       .select('*')
@@ -170,6 +200,7 @@ export default async function handler(req, res) {
       .maybeSingle();
 
     if (regErr || !reg) {
+      res.setHeader('Content-Type', 'application/json');
       return res.status(404).json({ success: false, error: 'Registration not found' });
     }
 
@@ -181,9 +212,67 @@ export default async function handler(req, res) {
       .limit(1)
       .maybeSingle();
 
-    // 3. Validate internship approval & assigned Intern ID before issuing
+    const effectiveInternNumber = (internNumber ?? reg.intern_number ?? student?.intern_number ?? '').trim();
+    const effectiveFullName = (fullName ?? reg.full_name ?? '').trim();
+    const effectiveCollege = (college ?? reg.college ?? 'Verified Institution').trim();
+    const effectiveDomain = (domain ?? reg.domain ?? '').trim();
+    const effectiveMode = (mode ?? reg.mode ?? 'Online').trim();
+    const effectiveStartDate = startDate !== undefined ? (startDate || null) : (reg.start_date || student?.start_date || null);
+    const effectiveEndDate = endDate !== undefined ? (endDate || null) : (reg.end_date || student?.end_date || null);
+    const effectiveDuration = (
+      internshipDuration ??
+      reg.internship_duration ??
+      student?.duration ??
+      (effectiveStartDate && effectiveEndDate ? `${effectiveStartDate} to ${effectiveEndDate}` : '30 Days')
+    ).trim();
+    const effectiveProjectTitle = (
+      projectTitle ??
+      student?.selected_project ??
+      `${effectiveDomain || 'Internship'} Capstone Project`
+    ).trim();
+    const effectiveIssueDate = issueDate || reg.cert_email_sent_at || new Date();
+
+    if (!effectiveInternNumber) {
+      res.setHeader('Content-Type', 'application/json');
+      return res.status(400).json({
+        success: false,
+        error: 'An official Intern ID is required to preview or issue the certificate.'
+      });
+    }
+
+    // Generate the exact 2-page PDF with Admin's edited fields & Issue Date
+    const generated = await generateCertificatePdf({
+      fullName: effectiveFullName,
+      internNumber: effectiveInternNumber,
+      college: effectiveCollege,
+      domain: effectiveDomain,
+      mode: effectiveMode,
+      internshipDuration: effectiveDuration,
+      startDate: effectiveStartDate,
+      endDate: effectiveEndDate,
+      projectTitle: effectiveProjectTitle,
+      issueDate: effectiveIssueDate,
+      registrationId: reg.id
+    });
+
+    // Live PDF Preview OR Immediate Custom Download (no DB mutation, no email)
+    if (preview || downloadOnly) {
+      const safeName = (effectiveFullName || 'Intern').replace(/[^a-zA-Z0-9]/g, '_');
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `${preview ? 'inline' : 'attachment'}; filename="DAKH_Certificate_${safeName}.pdf"`);
+      res.setHeader('X-Certificate-ID', generated.certificateId);
+      res.setHeader('Cache-Control', 'no-store');
+      if (generated.warnings.length > 0) {
+        res.setHeader('X-Certificate-Warnings', encodeURIComponent(JSON.stringify(generated.warnings)));
+      }
+      return res.status(200).send(generated.pdfBuffer);
+    }
+
+    res.setHeader('Content-Type', 'application/json');
+
+    // Validate registration approval before official issuance
     const eligibility = validateCertificateEligibility({
-      registration: reg,
+      registration: { ...reg, intern_number: effectiveInternNumber },
       student,
       mode: 'issue'
     });
@@ -196,62 +285,60 @@ export default async function handler(req, res) {
       });
     }
 
-    const cleanProjectTitle = (
-      projectTitle ||
-      student?.selected_project ||
-      `${reg.domain} Capstone Project`
-    ).trim();
-
-    if (!cleanProjectTitle) {
+    if (!effectiveProjectTitle) {
       return res.status(400).json({
         success: false,
         error: 'Project Title is required before approving and issuing the completion certificate.'
       });
     }
 
-    const duration =
-      reg.internship_duration ||
-      student?.duration ||
-      (reg.start_date && reg.end_date ? `${reg.start_date} to ${reg.end_date}` : '30 Days');
-
-    // 4. Pre-validate dynamic text fitting so Admin sees any overflow warning before dispatch
-    const preflight = await generateCertificatePdf({
-      fullName: reg.full_name,
-      internNumber: eligibility.internNumber,
-      college: reg.college || 'Verified Institution',
-      domain: reg.domain,
-      mode: reg.mode || 'Online',
-      internshipDuration: duration,
-      startDate: reg.start_date || student?.start_date || null,
-      endDate: reg.end_date || student?.end_date || null,
-      projectTitle: cleanProjectTitle,
-      issueDate: new Date(),
-      registrationId: reg.id
-    });
-
-    if (preflight.warnings.length > 0 && !forceDespiteWarnings) {
+    if (generated.warnings.length > 0 && !forceDespiteWarnings) {
       return res.status(422).json({
         success: false,
         code: 'TEXT_OVERFLOW_WARNING',
         error: 'Certificate content exceeds available space on the template.',
-        warnings: preflight.warnings,
-        layoutReport: preflight.layoutReport
+        warnings: generated.warnings,
+        layoutReport: generated.layoutReport
       });
     }
 
-    // 5. Update existing students row (existing columns ONLY: status & selected_project)
+    // Persist Admin's edited fields cleanly back to existing registrations & students columns
+    const issueIso = (() => {
+      const d = new Date(effectiveIssueDate);
+      return isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+    })();
+
+    await supabaseAdmin
+      .from('registrations')
+      .update({
+        full_name: effectiveFullName,
+        intern_number: effectiveInternNumber,
+        college: effectiveCollege,
+        domain: effectiveDomain,
+        internship_duration: effectiveDuration,
+        start_date: effectiveStartDate,
+        end_date: effectiveEndDate,
+        cert_email_sent_at: issueIso
+      })
+      .eq('id', reg.id);
+
     if (student?.id) {
       await supabaseAdmin
         .from('students')
         .update({
+          full_name: effectiveFullName,
+          intern_number: effectiveInternNumber,
+          domain: effectiveDomain,
+          duration: effectiveDuration,
+          start_date: effectiveStartDate,
+          end_date: effectiveEndDate,
           status: 'Completed',
-          selected_project: cleanProjectTitle
+          selected_project: effectiveProjectTitle
         })
         .eq('id', student.id);
     }
 
-    // 6. Enqueue Stage 4 CERTIFICATE_DISPATCH job (no PDF base64 or QR stored in DB!)
-    //    outboxProcessor generates the exact PDF + QR dynamically during Resend dispatch.
+    // Enqueue Stage 4 CERTIFICATE_DISPATCH job (no PDF/QR stored in Supabase; generated dynamically)
     await supabaseAdmin
       .from('email_outbox')
       .delete()
@@ -259,17 +346,18 @@ export default async function handler(req, res) {
       .eq('event_type', 'CERTIFICATE_DISPATCH');
 
     const payload = {
-      fullName: reg.full_name,
+      fullName: effectiveFullName,
       email: reg.email,
-      college: reg.college || 'Verified Institution',
-      domain: reg.domain,
-      mode: reg.mode || 'Online',
-      internNumber: eligibility.internNumber,
-      internshipDuration: duration,
-      startDate: reg.start_date || student?.start_date || null,
-      endDate: reg.end_date || student?.end_date || null,
-      projectTitle: cleanProjectTitle,
-      certificateLink: preflight.verificationUrl
+      college: effectiveCollege,
+      domain: effectiveDomain,
+      mode: effectiveMode,
+      internNumber: effectiveInternNumber,
+      internshipDuration: effectiveDuration,
+      startDate: effectiveStartDate,
+      endDate: effectiveEndDate,
+      projectTitle: effectiveProjectTitle,
+      issueDate: issueIso,
+      certificateLink: generated.verificationUrl
     };
 
     const { data: newJob, error: insertErr } = await supabaseAdmin
@@ -287,22 +375,23 @@ export default async function handler(req, res) {
       return res.status(500).json({ success: false, error: insertErr.message });
     }
 
-    // 7. Dispatch Stage 4 email immediately via Resend
     const dispatchResults = await processOutboxJobsInternal(5);
 
     return res.status(200).json({
       success: true,
       jobId: newJob?.id,
-      certificateId: preflight.certificateId,
-      internId: eligibility.internNumber,
-      verificationUrl: preflight.verificationUrl,
-      projectTitle: cleanProjectTitle,
-      warnings: preflight.warnings,
-      layoutReport: preflight.layoutReport,
+      certificateId: generated.certificateId,
+      internId: effectiveInternNumber,
+      issueDate: generated.issueDate,
+      verificationUrl: generated.verificationUrl,
+      projectTitle: effectiveProjectTitle,
+      warnings: generated.warnings,
+      layoutReport: generated.layoutReport,
       dispatchResults
     });
   } catch (err) {
     console.error('[issue-certificate] Error:', err);
-    return res.status(500).json({ success: false, error: err.message || 'Failed to issue certificate' });
+    res.setHeader('Content-Type', 'application/json');
+    return res.status(500).json({ success: false, error: err.message || 'Failed to process certificate request' });
   }
 }

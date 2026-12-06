@@ -10,6 +10,7 @@ import AnalyticsHub from '../components/AnalyticsHub';
 import EarningsManager from '../components/EarningsManager';
 import AIRecruitmentEngine from '../components/AIRecruitmentEngine';
 import AdminPricingCoupons from '../components/AdminPricingCoupons';
+import AdminDocumentPreviewModal from '../components/AdminDocumentPreviewModal';
 import { deduplicateRegistrations } from '../utils/registrationUtils';
 
 const AdminDashboard = () => {
@@ -86,6 +87,14 @@ const AdminDashboard = () => {
   const [isIssuingCert, setIsIssuingCert] = useState(false);
   const [certIssueWarnings, setCertIssueWarnings] = useState([]);
   const [certIssueResult, setCertIssueResult] = useState(null);
+
+  // Unified Offer Letter / Certificate Editor & Live PDF Preview Modal
+  const [docPreviewModal, setDocPreviewModal] = useState(null); // { type: 'offer' | 'certificate', reg }
+
+  // Full Registration & Schedule Editor inside viewingDetailReg modal
+  const [isEditingDetailReg, setIsEditingDetailReg] = useState(false);
+  const [editRegForm, setEditRegForm] = useState(null);
+  const [isSavingDetailReg, setIsSavingDetailReg] = useState(false);
 
   // Team management state
   const [teamName, setTeamName] = useState('');
@@ -795,6 +804,94 @@ const AdminDashboard = () => {
     return internNumber;
   };
 
+  const toYmdDateInput = (val) => {
+    if (!val) return '';
+    const s = String(val).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    const d = new Date(s);
+    if (isNaN(d.getTime())) return '';
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+
+  const handleStartEditDetailReg = (reg) => {
+    setEditRegForm({
+      fullName: reg.full_name || '',
+      email: reg.email || '',
+      phone: reg.phone || '',
+      college: reg.college || '',
+      department: reg.department || '',
+      yearOfStudy: reg.year_of_study || '',
+      domain: reg.domain || '',
+      mode: reg.mode || (String(reg.plan_name || '').toLowerCase().includes('offline') ? 'Offline' : 'Online'),
+      internNumber: reg.intern_number || '',
+      internshipDuration: reg.internship_duration || '30 Days',
+      startDate: toYmdDateInput(reg.start_date),
+      endDate: toYmdDateInput(reg.end_date),
+      dateOfApplication: toYmdDateInput(reg.created_at),
+      planName: reg.plan_name || '',
+      planPrice: reg.plan_price || '',
+      utrNumber: reg.utr_number || '',
+      referralCode: reg.referral_code || '',
+      status: reg.status || 'Pending'
+    });
+    setIsEditingDetailReg(true);
+  };
+
+  const handleSaveDetailReg = async (e) => {
+    e.preventDefault();
+    if (!viewingDetailReg || !editRegForm) return;
+    setIsSavingDetailReg(true);
+    try {
+      const { data: { session: currentSession } } = await supabase.auth.getSession();
+      const res = await fetch('/api/download-offer-letter', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${currentSession?.access_token || ''}`
+        },
+        body: JSON.stringify({
+          id: viewingDetailReg.id,
+          ...editRegForm,
+          saveToDb: true,
+          saveOnly: true
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to save changes');
+      }
+      const updatedLocal = {
+        ...viewingDetailReg,
+        full_name: editRegForm.fullName,
+        email: editRegForm.email,
+        phone: editRegForm.phone,
+        college: editRegForm.college,
+        department: editRegForm.department,
+        year_of_study: editRegForm.yearOfStudy,
+        domain: editRegForm.domain,
+        mode: editRegForm.mode,
+        intern_number: editRegForm.internNumber,
+        internship_duration: editRegForm.internshipDuration,
+        start_date: editRegForm.startDate || null,
+        end_date: editRegForm.endDate || null,
+        created_at: editRegForm.dateOfApplication ? new Date(editRegForm.dateOfApplication).toISOString() : viewingDetailReg.created_at,
+        plan_name: editRegForm.planName,
+        plan_price: editRegForm.planPrice,
+        utr_number: editRegForm.utrNumber,
+        referral_code: editRegForm.referralCode || null,
+        status: editRegForm.status
+      };
+      setViewingDetailReg(updatedLocal);
+      setIsEditingDetailReg(false);
+      await fetchRegistrations();
+      alert('All student & schedule details updated successfully!');
+    } catch (err) {
+      alert('Failed to update details: ' + err.message);
+    } finally {
+      setIsSavingDetailReg(false);
+    }
+  };
+
   const handleSendCertificateEmail = async (reg) => {
     if (reg.status !== 'Approved') {
       alert('Registration must be Approved before issuing a completion certificate.');
@@ -804,23 +901,7 @@ const AdminDashboard = () => {
       alert('An official Intern ID must be assigned before issuing a completion certificate.');
       return;
     }
-
-    setCertIssueWarnings([]);
-    setCertIssueResult(null);
-    setIssuingCertReg(reg);
-    setCertProjectTitleInput(`${reg.domain || 'Internship'} Capstone Project`);
-
-    // Read-only lookup for student's selected project title
-    try {
-      const { data: studentRow } = await supabase
-        .from('students')
-        .select('selected_project')
-        .eq('registration_id', reg.id)
-        .maybeSingle();
-      if (studentRow?.selected_project) {
-        setCertProjectTitleInput(studentRow.selected_project);
-      }
-    } catch {}
+    setDocPreviewModal({ type: 'certificate', reg });
   };
 
   const handleConfirmIssueCertificate = async (e, forceDespiteWarnings = false) => {
@@ -2206,28 +2287,26 @@ const AdminDashboard = () => {
                                     </button>
                                   )}
                                   <button 
-                                    onClick={() => generatePDF(reg, 'offer')}
-                                    disabled={generatingPdf}
-                                    className="flex items-center gap-1 px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold rounded-lg transition-colors disabled:opacity-50 border border-indigo-100"
-                                    title="Download Official Offer Letter PDF"
+                                    onClick={() => setDocPreviewModal({ type: 'offer', reg })}
+                                    className="flex items-center gap-1 px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold rounded-lg transition-colors border border-indigo-100"
+                                    title="Edit Issue Date, Preview & Download/Send Offer Letter PDF"
                                   >
                                     <FileText className="w-3 h-3" /> Offer
                                   </button>
                                   {reg.status === 'Approved' && reg.cert_email_status === 'sent' ? (
                                     <button 
-                                      onClick={() => generatePDF(reg, 'certificate')}
-                                      disabled={generatingPdf}
-                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold rounded-lg transition-colors disabled:opacity-50 shadow-xs"
-                                      title="Download Official 2-Page Certificate PDF (with QR)"
+                                      onClick={() => setDocPreviewModal({ type: 'certificate', reg })}
+                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold rounded-lg transition-colors shadow-xs"
+                                      title="Edit Issue Date, Preview & Download/Resend 2-Page Certificate PDF"
                                     >
                                       <Award className="w-3 h-3" /> Cert PDF
                                     </button>
                                   ) : (
                                     <button 
                                       onClick={() => handleSendCertificateEmail(reg)}
-                                      disabled={reg.status !== 'Approved' || isIssuingCert}
+                                      disabled={reg.status !== 'Approved'}
                                       className="flex items-center gap-1 px-2.5 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-bold rounded-lg transition-colors border border-purple-100 disabled:opacity-40"
-                                      title={reg.status === 'Approved' ? 'Approve Project & Issue Official 2-Page Certificate' : 'Approve registration first'}
+                                      title={reg.status === 'Approved' ? 'Edit, Preview & Issue Official 2-Page Certificate' : 'Approve registration first'}
                                     >
                                       <Award className="w-3 h-3" /> Issue Cert
                                     </button>
@@ -2274,14 +2353,178 @@ const AdminDashboard = () => {
                               </p>
                             </div>
                           </div>
-                          <button 
-                            onClick={() => setViewingDetailReg(null)} 
-                            className="p-2 rounded-xl hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors"
-                          >
-                            <X className="w-5 h-5" />
-                          </button>
+                          <div className="flex items-center gap-2">
+                            {!isEditingDetailReg && (
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditDetailReg(viewingDetailReg)}
+                                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 text-xs font-extrabold transition-colors cursor-pointer"
+                              >
+                                <Edit className="w-3.5 h-3.5" /> Edit All Details
+                              </button>
+                            )}
+                            <button 
+                              onClick={() => {
+                                setIsEditingDetailReg(false);
+                                setViewingDetailReg(null);
+                              }} 
+                              className="p-2 rounded-xl hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors"
+                            >
+                              <X className="w-5 h-5" />
+                            </button>
+                          </div>
                         </div>
 
+                        {isEditingDetailReg && editRegForm ? (
+                          <form onSubmit={handleSaveDetailReg} className="space-y-5">
+                            <div className="bg-purple-50/50 p-4 rounded-2xl border border-purple-100 space-y-3">
+                              <h4 className="text-xs font-black uppercase tracking-wider text-purple-900">Profile, Academic &amp; Status</h4>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                                <div>
+                                  <label className="block text-slate-500 font-bold mb-1">Full Name</label>
+                                  <input type="text" required value={editRegForm.fullName} onChange={(e) => setEditRegForm(p => ({ ...p, fullName: e.target.value }))} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-bold text-slate-900" />
+                                </div>
+                                <div>
+                                  <label className="block text-slate-500 font-bold mb-1">Intern ID</label>
+                                  <input type="text" value={editRegForm.internNumber} onChange={(e) => setEditRegForm(p => ({ ...p, internNumber: e.target.value }))} placeholder="DES/INT/2026/001" className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono font-bold text-purple-800" />
+                                </div>
+                                <div>
+                                  <label className="block text-slate-500 font-bold mb-1">College Name</label>
+                                  <input type="text" value={editRegForm.college} onChange={(e) => setEditRegForm(p => ({ ...p, college: e.target.value }))} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-bold text-slate-900" />
+                                </div>
+                                <div>
+                                  <label className="block text-slate-500 font-bold mb-1">Department</label>
+                                  <input type="text" value={editRegForm.department} onChange={(e) => setEditRegForm(p => ({ ...p, department: e.target.value }))} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-bold text-slate-900" />
+                                </div>
+                                <div>
+                                  <label className="block text-slate-500 font-bold mb-1">Year of Study</label>
+                                  <input type="text" value={editRegForm.yearOfStudy} onChange={(e) => setEditRegForm(p => ({ ...p, yearOfStudy: e.target.value }))} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-bold text-slate-900" />
+                                </div>
+                                <div>
+                                  <label className="block text-slate-500 font-bold mb-1">Internship Domain</label>
+                                  <input type="text" value={editRegForm.domain} onChange={(e) => setEditRegForm(p => ({ ...p, domain: e.target.value }))} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-bold text-slate-900" />
+                                </div>
+                                <div>
+                                  <label className="block text-slate-500 font-bold mb-1">Internship Mode</label>
+                                  <select value={editRegForm.mode} onChange={(e) => setEditRegForm(p => ({ ...p, mode: e.target.value }))} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-bold text-slate-900">
+                                    <option value="Online">Online</option>
+                                    <option value="Offline">Offline</option>
+                                    <option value="Hybrid">Hybrid</option>
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="block text-slate-500 font-bold mb-1">Registration Status</label>
+                                  <select value={editRegForm.status} onChange={(e) => setEditRegForm(p => ({ ...p, status: e.target.value }))} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-bold text-slate-900">
+                                    <option value="Pending">Pending</option>
+                                    <option value="Approved">Approved</option>
+                                  </select>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="bg-purple-50/70 p-4 rounded-2xl border border-purple-200 space-y-3">
+                              <h4 className="text-xs font-black uppercase tracking-wider text-purple-900 flex items-center gap-1.5">
+                                <Calendar className="w-4 h-4 text-purple-600" /> Schedule &amp; Batch Details (All Editable)
+                              </h4>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                                <div>
+                                  <label className="block text-slate-600 font-bold mb-1">Duration</label>
+                                  <input
+                                    type="text"
+                                    value={editRegForm.internshipDuration}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setEditRegForm((p) => {
+                                        const next = { ...p, internshipDuration: val };
+                                        if (p.startDate) {
+                                          try { next.endDate = computeInclusiveEndDate(p.startDate, val); } catch {}
+                                        }
+                                        return next;
+                                      });
+                                    }}
+                                    placeholder="e.g. 30 Days"
+                                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-bold text-slate-900"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-slate-600 font-bold mb-1">Registered On / Application Date</label>
+                                  <input type="date" value={editRegForm.dateOfApplication} onChange={(e) => setEditRegForm(p => ({ ...p, dateOfApplication: e.target.value }))} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-bold text-slate-900" />
+                                </div>
+                                <div>
+                                  <label className="block text-slate-600 font-bold mb-1">Start Date</label>
+                                  <input
+                                    type="date"
+                                    value={editRegForm.startDate}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setEditRegForm((p) => {
+                                        const next = { ...p, startDate: val };
+                                        if (val && p.internshipDuration) {
+                                          try { next.endDate = computeInclusiveEndDate(val, p.internshipDuration); } catch {}
+                                        }
+                                        return next;
+                                      });
+                                    }}
+                                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-bold text-slate-900"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-slate-600 font-bold mb-1">End Date</label>
+                                  <input type="date" value={editRegForm.endDate} onChange={(e) => setEditRegForm(p => ({ ...p, endDate: e.target.value }))} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-bold text-slate-900" />
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-3">
+                              <h4 className="text-xs font-black uppercase tracking-wider text-slate-800">Contact, Payment &amp; Referral</h4>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                                <div>
+                                  <label className="block text-slate-500 font-bold mb-1">Email</label>
+                                  <input type="email" required value={editRegForm.email} onChange={(e) => setEditRegForm(p => ({ ...p, email: e.target.value }))} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-bold text-slate-900" />
+                                </div>
+                                <div>
+                                  <label className="block text-slate-500 font-bold mb-1">Phone</label>
+                                  <input type="text" value={editRegForm.phone} onChange={(e) => setEditRegForm(p => ({ ...p, phone: e.target.value }))} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-bold text-slate-900" />
+                                </div>
+                                <div>
+                                  <label className="block text-slate-500 font-bold mb-1">Plan Name</label>
+                                  <input type="text" value={editRegForm.planName} onChange={(e) => setEditRegForm(p => ({ ...p, planName: e.target.value }))} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-bold text-slate-900" />
+                                </div>
+                                <div>
+                                  <label className="block text-slate-500 font-bold mb-1">Plan Price (₹)</label>
+                                  <input type="text" value={editRegForm.planPrice} onChange={(e) => setEditRegForm(p => ({ ...p, planPrice: e.target.value }))} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-bold text-slate-900" />
+                                </div>
+                                <div>
+                                  <label className="block text-slate-500 font-bold mb-1">Payment UTR</label>
+                                  <input type="text" value={editRegForm.utrNumber} onChange={(e) => setEditRegForm(p => ({ ...p, utrNumber: e.target.value }))} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono font-bold text-slate-900" />
+                                </div>
+                                <div>
+                                  <label className="block text-slate-500 font-bold mb-1">Referral Code</label>
+                                  <input type="text" value={editRegForm.referralCode} onChange={(e) => setEditRegForm(p => ({ ...p, referralCode: e.target.value }))} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-bold text-purple-800" />
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-100">
+                              <button
+                                type="button"
+                                onClick={() => setIsEditingDetailReg(false)}
+                                className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="submit"
+                                disabled={isSavingDetailReg}
+                                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#620866] to-orange-500 hover:from-[#4f0653] hover:to-orange-600 text-white text-xs font-extrabold shadow-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                              >
+                                {isSavingDetailReg ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                                {isSavingDetailReg ? 'Saving...' : 'Save All Changes'}
+                              </button>
+                            </div>
+                          </form>
+                        ) : (
+                        <>
                         {/* Grid Details */}
                         <div className="space-y-6">
                           {/* Academic & Domain Info */}
@@ -2313,9 +2556,18 @@ const AdminDashboard = () => {
 
                           {/* Schedule & Batch */}
                           <div className="bg-purple-50/40 p-4 rounded-2xl border border-purple-100/60">
-                            <h4 className="text-xs font-black uppercase tracking-wider text-purple-900 mb-3 flex items-center gap-1.5">
-                              <Calendar className="w-4 h-4 text-purple-600" /> Schedule & Batch Details
-                            </h4>
+                            <div className="flex items-center justify-between mb-3">
+                              <h4 className="text-xs font-black uppercase tracking-wider text-purple-900 flex items-center gap-1.5">
+                                <Calendar className="w-4 h-4 text-purple-600" /> Schedule &amp; Batch Details
+                              </h4>
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditDetailReg(viewingDetailReg)}
+                                className="text-[11px] font-extrabold text-purple-700 hover:text-purple-900 bg-white px-2.5 py-1 rounded-lg border border-purple-200 flex items-center gap-1 cursor-pointer"
+                              >
+                                <Edit className="w-3 h-3" /> Edit
+                              </button>
+                            </div>
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 text-xs">
                               <div>
                                 <span className="text-slate-400 block font-semibold mb-0.5">Duration</span>
@@ -2514,42 +2766,58 @@ const AdminDashboard = () => {
                           <button
                             onClick={() => {
                               const target = viewingDetailReg;
-                              generatePDF(target, 'offer');
+                              setViewingDetailReg(null);
+                              setDocPreviewModal({ type: 'offer', reg: target });
                             }}
                             className="flex items-center gap-1.5 px-4 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold rounded-xl transition-colors border border-indigo-200"
                           >
-                            <FileText className="w-3.5 h-3.5" /> Download Offer Letter
+                            <FileText className="w-3.5 h-3.5" /> Offer Letter Editor &amp; Preview
                           </button>
-                          {viewingDetailReg.status === 'Approved' && viewingDetailReg.cert_email_status === 'sent' && (
+                          {viewingDetailReg.status === 'Approved' && (
                             <button
                               onClick={() => {
                                 const target = viewingDetailReg;
-                                generatePDF(target, 'certificate');
+                                setViewingDetailReg(null);
+                                setDocPreviewModal({ type: 'certificate', reg: target });
                               }}
                               className="flex items-center gap-1.5 px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold rounded-xl transition-colors shadow-sm"
                             >
-                              <Award className="w-3.5 h-3.5" /> Download Certificate PDF
+                              <Award className="w-3.5 h-3.5" /> Certificate Editor &amp; Preview
                             </button>
                           )}
                           <button
-                            onClick={() => {
-                              const target = viewingDetailReg;
-                              setViewingDetailReg(null);
-                              handleOpenScheduleEditor(target);
-                            }}
+                            onClick={() => handleStartEditDetailReg(viewingDetailReg)}
                             className="flex items-center gap-1.5 px-4 py-2 bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-bold rounded-xl transition-colors border border-purple-200"
                           >
-                            <Edit className="w-3.5 h-3.5" /> Edit Dates
+                            <Edit className="w-3.5 h-3.5" /> Edit All Details
                           </button>
                           <button
-                            onClick={() => setViewingDetailReg(null)}
+                            onClick={() => {
+                              setIsEditingDetailReg(false);
+                              setViewingDetailReg(null);
+                            }}
                             className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors"
                           >
                             Close
                           </button>
                         </div>
+                        </>
+                        )}
                       </div>
                     </div>
+                  )}
+
+                  {/* Unified Admin Offer Letter / Completion Certificate Editor & Live PDF Preview Modal */}
+                  {docPreviewModal && (
+                    <AdminDocumentPreviewModal
+                      reg={docPreviewModal.reg}
+                      docType={docPreviewModal.type}
+                      onClose={() => setDocPreviewModal(null)}
+                      onSuccess={() => {
+                        fetchRegistrations();
+                        fetchEmailLogs();
+                      }}
+                    />
                   )}
 
                   {/* Modal for approving project & issuing Official 2-Page Completion Certificate (Admin Only) */}

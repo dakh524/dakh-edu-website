@@ -39,7 +39,26 @@ export default async function handler(req, res) {
       return res.status(403).json({ success: false, error: `Forbidden: Admin access required for user ${user?.email || 'unauthenticated'}` });
     }
 
-    const { registrationId, logId, email, fullName, eventType, certificateLink, pdfBase64, projectTitle } = req.body;
+    const {
+      registrationId,
+      logId,
+      email,
+      fullName,
+      eventType,
+      certificateLink,
+      pdfBase64,
+      projectTitle,
+      issueDate,
+      dateOfApplication,
+      college,
+      department,
+      domain,
+      mode,
+      internshipDuration,
+      startDate,
+      endDate,
+      internNumber
+    } = req.body;
 
     let targetReg = null;
     let outboxJob = null;
@@ -114,22 +133,23 @@ export default async function handler(req, res) {
     }
 
     const payload = {
-      fullName: finalName,
+      fullName: fullName || finalName,
       email: finalEmail,
-      domain: targetReg?.domain || outboxJob?.payload?.domain || 'Internship Domain',
+      domain: domain || targetReg?.domain || outboxJob?.payload?.domain || 'Internship Domain',
       planName: targetReg?.plan_name || outboxJob?.payload?.planName || 'Internship Program',
       planPrice: targetReg?.plan_price || outboxJob?.payload?.planPrice || 'Free',
       utrNumber: targetReg?.utr_number || outboxJob?.payload?.utrNumber || 'PENDING',
-      internNumber: studentInternNumber || 'DES/INT/2026/001',
+      internNumber: internNumber || studentInternNumber || 'DES/INT/2026/001',
       password: studentPassword || null,
-      college: targetReg?.college || outboxJob?.payload?.college || '',
-      department: targetReg?.department || outboxJob?.payload?.department || '',
-      mode: targetReg?.mode || outboxJob?.payload?.mode || 'Online',
-      internshipDuration: duration,
-      startDate: targetReg?.start_date || outboxJob?.payload?.startDate || '',
-      endDate: targetReg?.end_date || outboxJob?.payload?.endDate || '',
-      dateOfApplication: targetReg?.created_at || outboxJob?.payload?.dateOfApplication || new Date().toISOString(),
-      projectTitle: studentProjectTitle || `${targetReg?.domain || 'Internship'} Capstone Project`,
+      college: college || targetReg?.college || outboxJob?.payload?.college || '',
+      department: department || targetReg?.department || outboxJob?.payload?.department || '',
+      mode: mode || targetReg?.mode || outboxJob?.payload?.mode || 'Online',
+      internshipDuration: internshipDuration || duration,
+      startDate: startDate !== undefined ? startDate : (targetReg?.start_date || outboxJob?.payload?.startDate || ''),
+      endDate: endDate !== undefined ? endDate : (targetReg?.end_date || outboxJob?.payload?.endDate || ''),
+      dateOfApplication: dateOfApplication || targetReg?.created_at || outboxJob?.payload?.dateOfApplication || new Date().toISOString(),
+      issueDate: issueDate || outboxJob?.payload?.issueDate || null,
+      projectTitle: studentProjectTitle || `${domain || targetReg?.domain || 'Internship'} Capstone Project`,
       certificateLink: certificateLink || outboxJob?.payload?.certificateLink || '',
       pdfBase64: pdfBase64 || outboxJob?.payload?.pdfBase64 || null
     };

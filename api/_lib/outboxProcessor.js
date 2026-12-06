@@ -150,7 +150,7 @@ export async function processOutboxJobsInternal(limit = 10) {
           startDate: payload.startDate || null,
           endDate: payload.endDate || null,
           dateOfApplication: payload.dateOfApplication || job.created_at || new Date(),
-          issueDate: new Date()
+          issueDate: payload.issueDate || new Date()
         });
 
         const html = getPaymentApprovalEmailHtml({
@@ -182,9 +182,12 @@ export async function processOutboxJobsInternal(limit = 10) {
         }).eq('id', job.id);
 
         if (job.registration_id) {
+          const approvalSentIso = payload.issueDate
+            ? (isNaN(new Date(payload.issueDate).getTime()) ? new Date().toISOString() : new Date(payload.issueDate).toISOString())
+            : new Date().toISOString();
           await supabaseAdmin.from('registrations').update({
             approval_email_status: 'sent',
-            approval_email_sent_at: new Date().toISOString(),
+            approval_email_sent_at: approvalSentIso,
             approval_email_provider_id: emailResult.id
           }).eq('id', job.registration_id);
         }
@@ -248,7 +251,7 @@ export async function processOutboxJobsInternal(limit = 10) {
             startDate: payload.startDate || null,
             endDate: payload.endDate || null,
             projectTitle: payload.projectTitle || `${payload.domain || 'Internship'} Capstone Project`,
-            issueDate: new Date(),
+            issueDate: payload.issueDate || new Date(),
             registrationId: job.registration_id || null
           });
 
@@ -285,9 +288,12 @@ export async function processOutboxJobsInternal(limit = 10) {
         }).eq('id', job.id);
 
         if (job.registration_id) {
+          const certSentIso = payload.issueDate
+            ? (isNaN(new Date(payload.issueDate).getTime()) ? new Date().toISOString() : new Date(payload.issueDate).toISOString())
+            : new Date().toISOString();
           await supabaseAdmin.from('registrations').update({
             cert_email_status: 'sent',
-            cert_email_sent_at: new Date().toISOString()
+            cert_email_sent_at: certSentIso
           }).eq('id', job.registration_id);
         }
 
