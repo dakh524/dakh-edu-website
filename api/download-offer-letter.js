@@ -55,6 +55,17 @@ export default async function handler(req, res) {
     }
 
     const userIsAdmin = await isAdminUser(user);
+    const isOwner = Boolean(
+      user.email &&
+      reg.email &&
+      user.email.trim().toLowerCase() === reg.email.trim().toLowerCase()
+    );
+
+    if (!userIsAdmin && !isOwner) {
+      return res.status(403).json({
+        error: 'Forbidden: You are not authorized to access this offer letter.'
+      });
+    }
 
     // Allow Admin overrides for live preview, custom Issue Date, and full field editing
     const overrides = userIsAdmin ? body : {};

@@ -333,42 +333,41 @@ const ApplyInternship = () => {
         console.error("Auth creation failed:", authError);
       }
 
-      // 2. Save Registration with Exact Student Chosen Schedule
-      // Use pre-generated UUID so we never fail on RLS .select() restrictions
+      // 2. Save Registration & Enqueue Acknowledgement via Server-Side Endpoint
+      //    (Server validates coupon, computes authoritative price, inserts registration & queues email)
       const registrationId = crypto.randomUUID ? crypto.randomUUID() : (Math.random().toString(36).substring(2) + Date.now().toString(36));
 
-      const finalPlanWithCoupon = isCouponApplied
-        ? `${finalPlanName} [Coupon: ${couponResult.coupon.code}]`
-        : finalPlanName;
+      const createRes = await fetch('/api/registration-ack', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'create_registration',
+          registrationId,
+          fullName: formData.fullName,
+          email: formData.email,
+          phone: formData.phone,
+          college: formData.college,
+          department: finalDepartment,
+          yearOfStudy: formData.year,
+          domain: formData.domain,
+          mode,
+          planName: finalPlanName,
+          couponCode: isCouponApplied ? couponResult.coupon.code : '',
+          referralCode: formData.referral.trim() || null,
+          utrNumber: formData.utr.trim(),
+          paymentCompleted: true,
+          internshipDuration: computedSchedule.durationLabel || null,
+          startDate: computedSchedule.startDateFormatted || null,
+          endDate: computedSchedule.endDateFormatted || null
+        })
+      });
 
-      const insertPayload = {
-        id: registrationId,
-        full_name: formData.fullName,
-        email: formData.email,
-        phone: formData.phone,
-        college: formData.college,
-        department: finalDepartment,
-        year_of_study: formData.year,
-        domain: formData.domain,
-        plan_name: finalPlanWithCoupon,
-        plan_price: finalPrice.toString(),
-        referral_code: formData.referral.trim() || null,
-        utr_number: formData.utr.trim(),
-        payment_completed: true
-      };
-
-      // Include scheduling columns if present
-      if (computedSchedule.durationLabel) insertPayload.internship_duration = computedSchedule.durationLabel;
-      if (computedSchedule.startDateFormatted) insertPayload.start_date = computedSchedule.startDateFormatted;
-      if (computedSchedule.endDateFormatted) insertPayload.end_date = computedSchedule.endDateFormatted;
-
-      const { error: regError } = await supabase
-        .from('registrations')
-        .insert([insertPayload]);
+      const createJson = await createRes.json().catch(() => ({}));
+      const regError = !createRes.ok || !createJson.success ? new Error(createJson.error || 'Registration failed') : null;
 
       if (regError) {
         console.error("Error saving registration:", regError);
-        alert("There was an issue saving your application. We will still redirect you to WhatsApp.");
+        alert("There was an issue saving your application: " + regError.message);
       }
 
       // 3. Save Student Record (if auth succeeded)
@@ -392,34 +391,7 @@ const ApplyInternship = () => {
         });
       }
 
-      // 4. Enqueue registration acknowledgement email via secure backend API.
-      //    Passes registrationId with student's session token if present.
-      //    The backend validates authorization and reads recipient email directly from the DB record.
-      let ackQueued = false;
-      if (!regError) {
-        try {
-          const headers = { 'Content-Type': 'application/json' };
-          if (authData?.session?.access_token) {
-            headers['Authorization'] = `Bearer ${authData.session.access_token}`;
-          }
-          const ackRes = await fetch('/api/registration-ack', {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({
-              registrationId: registrationId
-            })
-          });
-          const ackJson = await ackRes.json().catch(() => ({}));
-          if (ackRes.ok && ackJson.queued) {
-            ackQueued = true;
-          } else {
-            console.warn('[registration-ack] Not queued:', ackJson.reason || ackJson.error);
-          }
-        } catch (ackErr) {
-          // Non-critical — registration is already saved; email will be retried
-          console.warn('[registration-ack] Could not queue ack email:', ackErr.message);
-        }
-      }
+      const ackQueued = !regError;
       // Store email status in component state for the success screen
       setAckEmailQueued(ackQueued);
 

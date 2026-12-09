@@ -1,29 +1,18 @@
-import { getServiceSupabase } from './_lib/supabaseServer.js';
-import { sendEmailWithRetry, SENDER_EMAIL } from './_lib/resend.js';
+import { sendEmailWithRetry } from './_lib/resend.js';
+import { verifyAdminOrTeam, escapeHtml, sanitizeActionUrl } from './_lib/securityUtils.js';
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
 
-  // Authorize Admin
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ success: false, error: 'Authorization header missing' });
-  }
-
-  const token = authHeader.split(' ')[1];
-  const supabase = getServiceSupabase();
-
   try {
-    const { data: { user }, error: authErr } = await supabase.auth.getUser(token);
-    const allowedAdmins = [process.env.VITE_ADMIN_EMAIL, 'ceo@dakhedusolutions.in'];
-
-    if (authErr || !user || !allowedAdmins.includes(user.email)) {
-      return res.status(403).json({ success: false, error: 'Forbidden: Admin access required' });
+    const auth = await verifyAdminOrTeam(req, { requireAdminOnly: true });
+    if (!auth.ok) {
+      return res.status(auth.status).json({ success: false, error: auth.error });
     }
 
-    const { recipients, subject, messageText, actionUrl, actionText } = req.body;
+    const { recipients, subject, messageText, actionUrl, actionText } = req.body || {};
 
     if (!Array.isArray(recipients) || recipients.length === 0) {
       return res.status(400).json({ success: false, error: 'No recipients provided' });
@@ -32,12 +21,27 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Subject and message are required' });
     }
 
+    let safeActionUrl = null;
+    if (actionUrl && String(actionUrl).trim()) {
+      safeActionUrl = sanitizeActionUrl(String(actionUrl));
+      if (!safeActionUrl) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid actionUrl: only http:// and https:// URLs are permitted.'
+        });
+      }
+    }
+
+    const safeSubject = escapeHtml(String(subject).trim());
+    const safeMessageHtml = escapeHtml(String(messageText)).replace(/\n/g, '<br/>');
+    const safeActionText = escapeHtml(String(actionText || 'View Details').trim());
+
     const htmlContent = `
 <!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8">
-  <title>${subject}</title>
+  <title>${safeSubject}</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px; color: #1e293b; }
     .container { max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; }
@@ -58,9 +62,9 @@ export default async function handler(req, res) {
     </div>
     <div class="body">
       <div class="content-box">
-${messageText.replace(/\n/g, '<br/>')}
+${safeMessageHtml}
       </div>
-      ${actionUrl ? `<div style="text-align: center; margin-top: 24px;"><a href="${actionUrl}" class="btn" target="_blank">${actionText || 'View Details'}</a></div>` : ''}
+      ${safeActionUrl ? `<div style="text-align: center; margin-top: 24px;"><a href="${escapeHtml(safeActionUrl)}" class="btn" target="_blank" rel="noopener noreferrer">${safeActionText}</a></div>` : ''}
     </div>
     <div class="footer">
       <p>This is an official communication from <strong>DAKH EDU SOLUTIONS</strong>.</p>
@@ -74,15 +78,20 @@ ${messageText.replace(/\n/g, '<br/>')}
     // Process delivery to recipients
     const results = [];
     for (const recipient of recipients) {
+      const cleanRecipientEmail = typeof recipient?.email === 'string' ? recipient.email.trim() : '';
+      if (!cleanRecipientEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanRecipientEmail)) {
+        results.push({ email: recipient?.email || '', success: false, error: 'Invalid email address' });
+        continue;
+      }
       try {
         const sendResult = await sendEmailWithRetry({
-          to: recipient.email,
-          subject,
+          to: cleanRecipientEmail,
+          subject: String(subject).trim(),
           html: htmlContent
         });
-        results.push({ email: recipient.email, success: true, id: sendResult.id });
+        results.push({ email: cleanRecipientEmail, success: true, id: sendResult.id });
       } catch (err) {
-        results.push({ email: recipient.email, success: false, error: err.message });
+        results.push({ email: cleanRecipientEmail, success: false, error: err.message });
       }
     }
 

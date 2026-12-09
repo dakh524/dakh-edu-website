@@ -310,35 +310,14 @@ const StudentDashboard = () => {
         let studentData = null;
         const { data: { session } } = await supabase.auth.getSession();
         
-        if (session) {
+        if (session?.user?.id) {
           const { data, error } = await supabase
             .from('students')
             .select('*, registrations(plan_name)')
             .eq('auth_id', session.user.id)
             .single();
-          if (!error && data) {
+          if (!error && data && data.status !== 'Suspended') {
             studentData = data;
-          }
-        }
-
-        if (!studentData) {
-          const savedSession = localStorage.getItem('student_session');
-          if (savedSession) {
-            try {
-              const parsed = JSON.parse(savedSession);
-              if (parsed?.id) {
-                const { data } = await supabase
-                  .from('students')
-                  .select('*, registrations(plan_name)')
-                  .eq('id', parsed.id)
-                  .single();
-                if (data && data.status !== 'Suspended') {
-                  studentData = data;
-                }
-              }
-            } catch (e) {
-              console.error(e);
-            }
           }
         }
 

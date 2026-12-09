@@ -1,19 +1,15 @@
 import { supabaseAdmin } from './_lib/supabaseServer.js';
+import { verifyAdminOrTeam } from './_lib/securityUtils.js';
 
 export default async function handler(req, res) {
-  // Authorize Admin
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ success: false, error: 'Unauthorized' });
+  if (req.method !== 'GET') {
+    return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
 
-  const token = authHeader.split(' ')[1];
   try {
-    const { data: { user }, error: authErr } = await supabaseAdmin.auth.getUser(token);
-    const allowedAdmins = [process.env.VITE_ADMIN_EMAIL, 'ceo@dakhedusolutions.in'];
-
-    if (authErr || !user || !allowedAdmins.includes(user.email)) {
-      return res.status(403).json({ success: false, error: 'Forbidden' });
+    const auth = await verifyAdminOrTeam(req, { requireAdminOnly: true });
+    if (!auth.ok) {
+      return res.status(auth.status).json({ success: false, error: auth.error });
     }
 
     // Fetch Outbox jobs with related registration details

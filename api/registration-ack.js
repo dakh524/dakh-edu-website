@@ -1,5 +1,10 @@
 import { supabaseAdmin } from './_lib/supabaseServer.js';
 import { processOutboxJobsInternal } from './_lib/outboxProcessor.js';
+import {
+  checkRateLimit,
+  getClientIp,
+  computeServerRegistrationPrice
+} from './_lib/securityUtils.js';
 
 /**
  * POST /api/registration-ack
@@ -31,6 +36,131 @@ export default async function handler(req, res) {
 
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  // ── 0. Rate limit registration & ack calls ──────────────────────────────────
+  const rl = checkRateLimit(`reg-ack:${getClientIp(req)}`, 20, 60_000);
+  if (!rl.allowed) {
+    return res.status(429).json({
+      error: `Too many requests. Please try again in ${rl.retryAfterSec} seconds.`
+    });
+  }
+
+  // ── 0b. Server-Side Registration Creation (Never Trust Client Price/Coupons) ─
+  if (req.body?.action === 'create_registration') {
+    const {
+      registrationId: suppliedId,
+      fullName,
+      email,
+      phone,
+      college,
+      department,
+      yearOfStudy,
+      domain,
+      mode = 'Online',
+      planName,
+      couponCode = '',
+      referralCode = null,
+      utrNumber,
+      paymentCompleted = true,
+      internshipDuration,
+      startDate,
+      endDate,
+      isCustomSchedule = false
+    } = req.body || {};
+
+    const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    if (!fullName || !cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ error: 'Valid full name and email address are required.' });
+    }
+    if (!domain || !utrNumber || !String(utrNumber).trim()) {
+      return res.status(400).json({ error: 'Domain and payment UTR / reference number are required.' });
+    }
+
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const regUuid = suppliedId && UUID_RE.test(String(suppliedId)) ? suppliedId : undefined;
+
+    try {
+      // Strictly compute & enforce price and coupon on the server
+      const priceEval = await computeServerRegistrationPrice({
+        mode,
+        couponCode,
+        selectedDomain: domain
+      });
+
+      if (!priceEval.valid) {
+        return res.status(400).json({ error: priceEval.error || 'Invalid coupon code.' });
+      }
+
+      const basePlanName = String(planName || `${mode} Internship`).trim().slice(0, 120);
+      const finalPlanName = priceEval.appliedCoupon
+        ? `${basePlanName} [Coupon: ${priceEval.appliedCoupon}]`
+        : basePlanName;
+
+      const insertPayload = {
+        ...(regUuid ? { id: regUuid } : {}),
+        full_name: String(fullName).trim(),
+        email: cleanEmail,
+        phone: String(phone || '').trim(),
+        college: String(college || '').trim(),
+        department: String(department || 'Other').trim(),
+        year_of_study: String(yearOfStudy || '').trim(),
+        domain: String(domain).trim(),
+        plan_name: finalPlanName,
+        plan_price: String(priceEval.finalPrice),
+        referral_code: referralCode ? String(referralCode).trim() : null,
+        utr_number: String(utrNumber).trim(),
+        payment_completed: Boolean(paymentCompleted),
+        ...(internshipDuration ? { internship_duration: String(internshipDuration).trim() } : {}),
+        ...(startDate ? { start_date: String(startDate).trim() } : {}),
+        ...(endDate ? { end_date: String(endDate).trim() } : {}),
+        ...(isCustomSchedule ? { is_custom_schedule: true } : {})
+      };
+
+      const { data: createdReg, error: createErr } = await supabaseAdmin
+        .from('registrations')
+        .insert([insertPayload])
+        .select('*')
+        .single();
+
+      if (createErr) {
+        console.error('[create_registration] DB insert error:', createErr);
+        return res.status(500).json({ error: createErr.message || 'Failed to save registration.' });
+      }
+
+      // Queue Stage 1 Acknowledgement Email
+      const ackPayload = {
+        fullName: createdReg.full_name,
+        email: createdReg.email,
+        domain: createdReg.domain,
+        planName: createdReg.plan_name,
+        planPrice: createdReg.plan_price,
+        utrNumber: createdReg.utr_number
+      };
+
+      await supabaseAdmin.from('email_outbox').insert({
+        registration_id: createdReg.id,
+        event_type: 'REGISTRATION_ACK',
+        payload: ackPayload,
+        status: 'pending'
+      });
+
+      try {
+        await processOutboxJobsInternal(5);
+      } catch (procErr) {
+        console.warn('[create_registration] Outbox dispatch warning:', procErr.message);
+      }
+
+      return res.status(200).json({
+        success: true,
+        registration: createdReg,
+        serverPrice: priceEval.finalPrice,
+        appliedCoupon: priceEval.appliedCoupon
+      });
+    } catch (err) {
+      console.error('[create_registration] Error:', err);
+      return res.status(500).json({ error: err.message || 'Failed to create registration.' });
+    }
   }
 
   // ── 1. Validate input ───────────────────────────────────────────────────────
@@ -96,10 +226,10 @@ export default async function handler(req, res) {
       }
     }
 
-    // Direct registration verification: If request carries registrationId and the registration was recently created,
-    // or if requested by student flow without active auth session, verify registration integrity
-    if (!isAuthorized && reg) {
-      isAuthorized = true;
+    if (!isAuthorized) {
+      return res.status(401).json({
+        error: 'Unauthorized: Valid session or internal authorization is required.'
+      });
     }
 
     // ── 5. Guard: check if already sent or already in outbox ──────────────────

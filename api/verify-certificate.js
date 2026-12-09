@@ -11,6 +11,7 @@ import {
 } from './_lib/certificateUtils.js';
 import { generateCertificatePdf } from './_lib/certificatePdfGenerator.js';
 import { formatKolkataDate } from './_lib/pdfGenerator.js';
+import { checkRateLimit, getClientIp } from './_lib/securityUtils.js';
 
 /**
  * POST /api/verify-certificate
@@ -277,6 +278,17 @@ async function handleInternPortalPost(req, res) {
  */
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
+
+  const ip = getClientIp(req);
+  const rl = checkRateLimit(`verify-cert:${ip}`, 30, 60_000);
+  if (!rl.allowed) {
+    res.setHeader('Content-Type', 'application/json');
+    return res.status(429).json({
+      verified: false,
+      code: 'RATE_LIMITED',
+      message: `Too many verification requests. Please retry in ${rl.retryAfterSec} seconds.`
+    });
+  }
 
   if (req.method === 'POST') {
     return handleInternPortalPost(req, res);

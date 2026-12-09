@@ -14,18 +14,16 @@ const StudentLogin = () => {
   const [resetSent, setResetSent] = useState(false);
   const navigate = useNavigate();
 
-  // Listen for Supabase Magic-link or Password Recovery session
+  // Listen for Supabase Auth session (Magic-link, Password Recovery, or active JWT)
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (session?.user) {
-        // User logged in via magic link or action token
         supabase.from('students')
           .select('status, end_date')
           .eq('auth_id', session.user.id)
           .single()
           .then(({ data: studentData, error: studentError }) => {
             if (!studentError && studentData && studentData.status !== 'Suspended') {
-              localStorage.setItem('student_session', JSON.stringify({ ...studentData, auth_id: session.user.id }));
               navigate('/student/dashboard');
             }
           });
@@ -63,67 +61,34 @@ const StudentLogin = () => {
     const cleanPassword = (password || '').trim();
 
     try {
-      let authUser = null;
-      if (inputVal.includes('@')) {
-        const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
-          email: inputVal,
-          password: cleanPassword,
-        });
-        if (!authError && authData?.session) {
-          authUser = authData.session.user;
-        }
+      // Authenticate strictly via secure server-side endpoint (supports Intern ID or Email,
+      // auto-migrates legacy accounts to Supabase Auth JWT, and eliminates direct DB password access)
+      const res = await fetch('/api/submit-payment-utr', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'student_login',
+          identifier: inputVal,
+          password: cleanPassword
+        })
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success || !data.session?.access_token) {
+        throw new Error(data.error || 'Invalid Login ID / Email or Password. Please check your credentials.');
       }
 
-      // Check students table by either Intern ID or Email + Password
-      const { data: studentMatch } = await supabase
-        .from('students')
-        .select('*, registrations(plan_name)')
-        .or(`email.ilike.${inputVal.toLowerCase()},intern_number.ilike.${inputVal}`)
-        .eq('password', cleanPassword)
-        .maybeSingle();
+      const { error: setSessErr } = await supabase.auth.setSession({
+        access_token: data.session.access_token,
+        refresh_token: data.session.refresh_token
+      });
 
-      if (studentMatch) {
-        if (studentMatch.status === 'Suspended') {
-          throw new Error('Your internship access has been revoked or expired. Please contact support.');
-        }
-
-        if (studentMatch.end_date && new Date() > new Date(studentMatch.end_date)) {
-          throw new Error('Your internship access has automatically expired. Please contact DAKH Edu Solutions.');
-        }
-
-        localStorage.setItem('student_session', JSON.stringify(studentMatch));
-        navigate('/student/dashboard');
-        return;
+      if (setSessErr) {
+        throw new Error(setSessErr.message || 'Unable to establish secure session.');
       }
 
-      if (authUser) {
-        const { data: studentData, error: studentError } = await supabase
-          .from('students')
-          .select('status, end_date')
-          .eq('auth_id', authUser.id)
-          .single();
-
-        if (studentError || !studentData) {
-          await supabase.auth.signOut();
-          throw new Error('Access Denied: You are not registered as an intern.');
-        }
-
-        if (studentData.status === 'Suspended') {
-          await supabase.auth.signOut();
-          throw new Error('Your internship access has been revoked or expired. Please contact support.');
-        }
-
-        if (studentData.end_date && new Date() > new Date(studentData.end_date)) {
-          await supabase.auth.signOut();
-          throw new Error('Your internship access has automatically expired. Please contact DAKH Edu Solutions.');
-        }
-
-        localStorage.setItem('student_session', JSON.stringify({ ...studentData, auth_id: authUser.id }));
-        navigate('/student/dashboard');
-        return;
-      }
-
-      throw new Error('Invalid Login ID / Email or Password. Please check your credentials.');
+      localStorage.removeItem('student_session');
+      navigate('/student/dashboard');
     } catch (err) {
       setError(err.message || 'Failed to login. Please check your credentials.');
     } finally {

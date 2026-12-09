@@ -185,15 +185,82 @@ export async function processOutboxJobsInternal(limit = 10) {
               if (sData.password) {
                 studentPassword = sData.password;
               } else {
-                // Generate and save password so both student and admin have it
+                // Generate temporary password, sync to Supabase Auth, and avoid storing plaintext in students.password
                 studentPassword = `Dakh@${Math.floor(1000 + Math.random() * 9000)}abc`;
-                await supabaseAdmin.from('students').update({ password: studentPassword }).eq('id', sData.id);
+              }
+
+              // Sync student's Supabase Auth user & link auth_id cleanly
+              try {
+                let targetAuthId = sData.auth_id || null;
+                if (targetAuthId) {
+                  await supabaseAdmin.auth.admin.updateUserById(targetAuthId, {
+                    password: studentPassword,
+                    email_confirm: true
+                  });
+                } else if (payload.email) {
+                  const { data: createdAuth, error: createErr } = await supabaseAdmin.auth.admin.createUser({
+                    email: payload.email.trim().toLowerCase(),
+                    password: studentPassword,
+                    email_confirm: true
+                  });
+                  if (!createErr && createdAuth?.user?.id) {
+                    targetAuthId = createdAuth.user.id;
+                  } else {
+                    const { data: listData } = await supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 1000 });
+                    const existingAuth = (listData?.users || []).find(
+                      (u) => u.email?.toLowerCase() === payload.email.trim().toLowerCase()
+                    );
+                    if (existingAuth?.id) {
+                      targetAuthId = existingAuth.id;
+                      await supabaseAdmin.auth.admin.updateUserById(targetAuthId, {
+                        password: studentPassword,
+                        email_confirm: true
+                      });
+                    }
+                  }
+                }
+                if (targetAuthId) {
+                  await supabaseAdmin
+                    .from('students')
+                    .update({ auth_id: targetAuthId, password: null })
+                    .eq('id', sData.id);
+                }
+              } catch (syncErr) {
+                console.warn('Auth sync warning:', syncErr.message);
               }
             } else {
-              // Student record does not exist yet; auto-provision
+              // Student record does not exist yet; auto-provision Supabase Auth + student row (no plaintext password stored)
               studentPassword = studentPassword || `Dakh@${Math.floor(1000 + Math.random() * 9000)}abc`;
+              let newAuthId = null;
+              try {
+                if (payload.email) {
+                  const { data: createdAuth, error: createErr } = await supabaseAdmin.auth.admin.createUser({
+                    email: payload.email.trim().toLowerCase(),
+                    password: studentPassword,
+                    email_confirm: true
+                  });
+                  if (!createErr && createdAuth?.user?.id) {
+                    newAuthId = createdAuth.user.id;
+                  } else {
+                    const { data: listData } = await supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 1000 });
+                    const existingAuth = (listData?.users || []).find(
+                      (u) => u.email?.toLowerCase() === payload.email.trim().toLowerCase()
+                    );
+                    if (existingAuth?.id) {
+                      newAuthId = existingAuth.id;
+                      await supabaseAdmin.auth.admin.updateUserById(newAuthId, {
+                        password: studentPassword,
+                        email_confirm: true
+                      });
+                    }
+                  }
+                }
+              } catch (authProvisionErr) {
+                console.warn('Auth provision warning:', authProvisionErr.message);
+              }
               try {
                 await supabaseAdmin.from('students').insert([{
+                  auth_id: newAuthId,
                   registration_id: job.registration_id || null,
                   full_name: payload.fullName || 'Student',
                   email: payload.email,
@@ -202,7 +269,7 @@ export async function processOutboxJobsInternal(limit = 10) {
                   duration: payload.internshipDuration,
                   start_date: payload.startDate || null,
                   end_date: payload.endDate || null,
-                  password: studentPassword,
+                  password: null,
                   status: 'Active'
                 }]);
               } catch (insErr) {

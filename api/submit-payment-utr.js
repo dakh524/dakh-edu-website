@@ -1,4 +1,151 @@
 import { supabaseAdmin } from './_lib/supabaseServer.js';
+import {
+  checkRateLimit,
+  getClientIp,
+  constantTimeEqual
+} from './_lib/securityUtils.js';
+
+async function handleStudentLogin(req, res) {
+  const { identifier = '', password = '' } = req.body || {};
+  const cleanId = typeof identifier === 'string' ? identifier.trim() : '';
+  const cleanPassword = typeof password === 'string' ? password.trim() : '';
+
+  if (!cleanId || !cleanPassword) {
+    return res.status(400).json({ error: 'Please enter both Login ID / Email and Password.' });
+  }
+
+  const ip = getClientIp(req);
+  const rl = checkRateLimit(`student-login:${ip}:${cleanId.toLowerCase()}`, 10, 60_000);
+  if (!rl.allowed) {
+    return res.status(429).json({
+      error: `Too many login attempts. Please wait ${rl.retryAfterSec} seconds and try again.`
+    });
+  }
+
+  try {
+    // 1. Resolve student record server-side (supports Intern ID or Email)
+    let studentMatch = null;
+    if (cleanId.includes('@')) {
+      const { data } = await supabaseAdmin
+        .from('students')
+        .select('id, auth_id, registration_id, full_name, email, intern_number, domain, status, end_date, password')
+        .ilike('email', cleanId.toLowerCase())
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      studentMatch = data;
+    } else {
+      const { data } = await supabaseAdmin
+        .from('students')
+        .select('id, auth_id, registration_id, full_name, email, intern_number, domain, status, end_date, password')
+        .ilike('intern_number', cleanId)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      studentMatch = data;
+    }
+
+    if (!studentMatch || !studentMatch.email) {
+      return res.status(401).json({ error: 'Invalid Login ID / Email or Password.' });
+    }
+
+    if (studentMatch.status === 'Suspended') {
+      return res.status(403).json({
+        error: 'Your internship access has been revoked or expired. Please contact support.'
+      });
+    }
+
+    if (studentMatch.end_date && new Date() > new Date(studentMatch.end_date)) {
+      return res.status(403).json({
+        error: 'Your internship access has automatically expired. Please contact DAKH Edu Solutions.'
+      });
+    }
+
+    // 2. Verify password via Supabase Auth first, or fallback to legacy student.password
+    let authSession = null;
+    const { data: signInData, error: signInErr } = await supabaseAdmin.auth.signInWithPassword({
+      email: studentMatch.email.trim().toLowerCase(),
+      password: cleanPassword
+    });
+
+    if (!signInErr && signInData?.session) {
+      authSession = signInData.session;
+    } else if (studentMatch.password && constantTimeEqual(studentMatch.password, cleanPassword)) {
+      // Verified against legacy stored password — seamlessly migrate to Supabase Auth & clear plaintext!
+      let targetAuthId = studentMatch.auth_id || null;
+
+      if (targetAuthId) {
+        await supabaseAdmin.auth.admin.updateUserById(targetAuthId, {
+          password: cleanPassword,
+          email_confirm: true
+        });
+      } else {
+        const { data: createdAuth, error: createAuthErr } = await supabaseAdmin.auth.admin.createUser({
+          email: studentMatch.email.trim().toLowerCase(),
+          password: cleanPassword,
+          email_confirm: true
+        });
+        if (!createAuthErr && createdAuth?.user?.id) {
+          targetAuthId = createdAuth.user.id;
+        } else {
+          // User may already exist in auth.users by email — locate and update password
+          const { data: listData } = await supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 1000 });
+          const existingAuth = (listData?.users || []).find(
+            (u) => u.email?.toLowerCase() === studentMatch.email.trim().toLowerCase()
+          );
+          if (existingAuth?.id) {
+            targetAuthId = existingAuth.id;
+            await supabaseAdmin.auth.admin.updateUserById(targetAuthId, {
+              password: cleanPassword,
+              email_confirm: true
+            });
+          }
+        }
+      }
+
+      const { data: migratedSignIn } = await supabaseAdmin.auth.signInWithPassword({
+        email: studentMatch.email.trim().toLowerCase(),
+        password: cleanPassword
+      });
+      if (migratedSignIn?.session) {
+        authSession = migratedSignIn.session;
+      }
+
+      if (targetAuthId) {
+        await supabaseAdmin
+          .from('students')
+          .update({ auth_id: targetAuthId, password: null })
+          .eq('id', studentMatch.id);
+      }
+    }
+
+    if (!authSession) {
+      return res.status(401).json({ error: 'Invalid Login ID / Email or Password.' });
+    }
+
+    // Ensure auth_id is linked & clear any remaining plaintext password
+    if (!studentMatch.auth_id || studentMatch.password) {
+      await supabaseAdmin
+        .from('students')
+        .update({
+          auth_id: authSession.user.id,
+          password: null
+        })
+        .eq('id', studentMatch.id);
+    }
+
+    return res.status(200).json({
+      success: true,
+      session: {
+        access_token: authSession.access_token,
+        refresh_token: authSession.refresh_token
+      }
+    });
+  } catch (err) {
+    console.error('[student_login] Error:', err);
+    return res.status(500).json({ error: 'Authentication service error. Please try again.' });
+  }
+}
 
 /**
  * POST /api/submit-payment-utr
@@ -30,6 +177,17 @@ export default async function handler(req, res) {
 
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  if (req.body?.action === 'student_login') {
+    return handleStudentLogin(req, res);
+  }
+
+  const rl = checkRateLimit(`utr:${getClientIp(req)}`, 15, 60_000);
+  if (!rl.allowed) {
+    return res.status(429).json({
+      error: `Too many requests. Please retry in ${rl.retryAfterSec}s.`
+    });
   }
 
   const { registrationId, utrNumber } = req.body || {};
