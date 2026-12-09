@@ -116,7 +116,11 @@ export function applyCouponCode(basePrice, rawCode, coupons = [], selectedDomain
   }
 
   const couponDomain = String(matched.domain || 'All').trim();
-  if (couponDomain && couponDomain.toLowerCase() !== 'all') {
+  const isGlobalOrProjectBased =
+    !couponDomain ||
+    couponDomain.toLowerCase() === 'all' ||
+    couponDomain.toLowerCase() === 'project based';
+  if (!isGlobalOrProjectBased) {
     const cleanSelected = String(selectedDomain || '').trim();
     if (!cleanSelected) {
       return {

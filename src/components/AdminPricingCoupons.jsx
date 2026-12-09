@@ -17,6 +17,7 @@ import { DEFAULT_PRICING_CONFIG, fetchLivePricingConfig } from '../utils/pricing
 
 const COUPON_DOMAINS = [
   'All',
+  'Project Based',
   'AWS Cloud Foundations',
   'PCB Design',
   'Web Development',
