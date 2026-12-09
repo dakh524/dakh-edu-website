@@ -5,6 +5,7 @@ import {
   CERTIFICATE_TYPES,
   normalizeCertificateType,
   getCertificationLabel,
+  hasInternshipEnded,
   validateCertificateEligibility,
   evaluateDualCertificateEligibility
 } from './_lib/certificateUtils.js';
@@ -319,6 +320,19 @@ export default async function handler(req, res) {
           success: false,
           error: 'Only Approved registrations can be marked as Completed.'
         });
+      }
+
+      if (action === 'mark_completed') {
+        const endCheck = hasInternshipEnded(reg.end_date || student?.end_date || null);
+        if (endCheck.missingEndDate || !endCheck.ended) {
+          return res.status(400).json({
+            success: false,
+            code: 'INTERNSHIP_NOT_ENDED',
+            error: endCheck.missingEndDate
+              ? 'Cannot mark Completed: internship end date is not set.'
+              : `Intern can only be marked Completed on or after their internship end date (${endCheck.endYmd}).`
+          });
+        }
       }
 
       const nextStatus = action === 'mark_completed' ? 'Completed' : 'Active';

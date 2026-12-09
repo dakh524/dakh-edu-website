@@ -953,6 +953,26 @@ const AdminDashboard = () => {
     }
   };
 
+  const getTodayIstYmd = () => {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).formatToParts(new Date());
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const d = parts.find((p) => p.type === 'day')?.value;
+    return y && m && d ? `${y}-${m}-${d}` : new Date().toISOString().split('T')[0];
+  };
+
+  const hasEndDateReached = (reg) => {
+    if (!reg?.end_date) return false;
+    const endYmd = toYmdDateInput(reg.end_date);
+    if (!endYmd || !/^\d{4}-\d{2}-\d{2}$/.test(endYmd)) return false;
+    return getTodayIstYmd() >= endYmd;
+  };
+
   const isInternCompleted = (reg) => {
     if (!reg) return false;
     return reg.is_completed === true || reg.student_status === 'Completed' || reg.cert_email_status === 'sent';
@@ -965,6 +985,10 @@ const AdminDashboard = () => {
       return;
     }
     const currentlyCompleted = isInternCompleted(reg);
+    if (!currentlyCompleted && !hasEndDateReached(reg)) {
+      alert(`Intern can only be marked Completed on or after their internship end date (${reg.end_date || 'Not Set'}).`);
+      return;
+    }
     if (currentlyCompleted && reg.cert_email_status === 'sent') {
       alert('Certificate has already been issued for this intern, so they remain in the Completed list.');
       return;
@@ -2413,7 +2437,7 @@ const AdminDashboard = () => {
                                       {approvingId === reg.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />} Approve
                                     </button>
                                   )}
-                                  {reg.status === 'Approved' && (
+                                  {reg.status === 'Approved' && hasEndDateReached(reg) && (
                                     <button
                                       type="button"
                                       onClick={() => handleToggleInternCompleted(reg)}
@@ -2947,7 +2971,7 @@ const AdminDashboard = () => {
                           >
                             <FileText className="w-3.5 h-3.5" /> Offer Letter Editor &amp; Preview
                           </button>
-                          {viewingDetailReg.status === 'Approved' && (
+                          {viewingDetailReg.status === 'Approved' && hasEndDateReached(viewingDetailReg) && (
                             <button
                               type="button"
                               onClick={() => handleToggleInternCompleted(viewingDetailReg)}
