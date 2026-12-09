@@ -115,6 +115,41 @@ export function applyCouponCode(basePrice, rawCode, coupons = [], selectedDomain
     };
   }
 
+  // Validity Date check (IST)
+  if (matched.validUntil && /^\d{4}-\d{2}-\d{2}$/.test(String(matched.validUntil).trim())) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).formatToParts(new Date());
+    const todayIst = `${parts.find((p) => p.type === 'year')?.value}-${parts.find((p) => p.type === 'month')?.value}-${parts.find((p) => p.type === 'day')?.value}`;
+    if (todayIst > String(matched.validUntil).trim()) {
+      return {
+        valid: false,
+        coupon: null,
+        discountAmount: 0,
+        finalPrice: safeBase,
+        sendCredentials: true,
+        message: `Coupon code "${normalizedCode}" expired on ${matched.validUntil}.`
+      };
+    }
+  }
+
+  // Max Uses (People Limit) check
+  const maxUses = Number(matched.maxUses) || 0;
+  const usedCount = Number(matched.usedCount) || 0;
+  if (maxUses > 0 && usedCount >= maxUses) {
+    return {
+      valid: false,
+      coupon: null,
+      discountAmount: 0,
+      finalPrice: safeBase,
+      sendCredentials: true,
+      message: `Coupon code "${normalizedCode}" has reached its usage limit (${usedCount}/${maxUses} used).`
+    };
+  }
+
   const couponDomain = String(matched.domain || 'All').trim();
   const isGlobalOrProjectBased =
     !couponDomain ||

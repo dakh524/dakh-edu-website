@@ -61,6 +61,13 @@ function sanitizeConfig(raw) {
       discountValue,
       domain: String(item.domain || 'All').trim().slice(0, 80) || 'All',
       sendCredentials: item.sendCredentials !== false,
+      validUntil: /^\d{4}-\d{2}-\d{2}$/.test(String(item.validUntil || '').trim())
+        ? String(item.validUntil).trim()
+        : null,
+      maxUses:
+        item.maxUses !== null && item.maxUses !== undefined && String(item.maxUses).trim() !== '' && Number(item.maxUses) > 0
+          ? Math.round(Number(item.maxUses))
+          : null,
       active: item.active !== false,
       description: String(item.description || '').trim().slice(0, 100)
     });
@@ -112,6 +119,39 @@ async function verifyAdmin(req) {
   return { ok: true, user };
 }
 
+async function loadCouponUsageCounts() {
+  const counts = {};
+  try {
+    const { data: rows } = await supabaseAdmin
+      .from('registrations')
+      .select('plan_name')
+      .ilike('plan_name', '%[Coupon:%');
+
+    if (Array.isArray(rows)) {
+      for (const r of rows) {
+        const match = String(r?.plan_name || '').match(/\[Coupon:\s*([A-Z0-9_-]+)\]/i);
+        if (match) {
+          const code = match[1].trim().toUpperCase();
+          counts[code] = (counts[code] || 0) + 1;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[pricing-config] Usage count warning:', err.message);
+  }
+  return counts;
+}
+
+function attachUsageCounts(config, counts) {
+  return {
+    ...config,
+    coupons: (config.coupons || []).map((c) => ({
+      ...c,
+      usedCount: counts[String(c.code || '').toUpperCase()] || 0
+    }))
+  };
+}
+
 /**
  * GET /api/pricing-config  — Public read of live internship pricing & active coupon codes
  * POST /api/pricing-config — Admin-only update of internship pricing & coupon codes
@@ -124,24 +164,39 @@ export default async function handler(req, res) {
 
   try {
     if (req.method === 'GET') {
-      const { data, error } = await supabaseAdmin
-        .from('lms_announcements')
-        .select('id, message, created_at')
-        .eq('target_audience', CONFIG_AUDIENCE)
-        .eq('target_value', CONFIG_KEY)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
+      const [{ data, error }, usageCounts] = await Promise.all([
+        supabaseAdmin
+          .from('lms_announcements')
+          .select('id, message, created_at')
+          .eq('target_audience', CONFIG_AUDIENCE)
+          .eq('target_value', CONFIG_KEY)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+        loadCouponUsageCounts()
+      ]);
 
       if (error || !data?.message) {
-        return res.status(200).json({ success: true, config: DEFAULT_CONFIG, source: 'default' });
+        return res.status(200).json({
+          success: true,
+          config: attachUsageCounts(DEFAULT_CONFIG, usageCounts),
+          source: 'default'
+        });
       }
 
       try {
         const parsed = JSON.parse(data.message);
-        return res.status(200).json({ success: true, config: sanitizeConfig(parsed), source: 'database' });
+        return res.status(200).json({
+          success: true,
+          config: attachUsageCounts(sanitizeConfig(parsed), usageCounts),
+          source: 'database'
+        });
       } catch {
-        return res.status(200).json({ success: true, config: DEFAULT_CONFIG, source: 'default' });
+        return res.status(200).json({
+          success: true,
+          config: attachUsageCounts(DEFAULT_CONFIG, usageCounts),
+          source: 'default'
+        });
       }
     }
 
