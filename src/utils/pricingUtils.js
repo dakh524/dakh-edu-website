@@ -13,6 +13,8 @@ export const DEFAULT_PRICING_CONFIG = {
       code: 'EXTRABONUS',
       discountType: 'flat',
       discountValue: 100,
+      domain: 'All',
+      sendCredentials: true,
       active: true,
       description: 'Flat ₹100 Special Discount'
     }
@@ -71,9 +73,9 @@ export async function fetchLivePricingConfig() {
 }
 
 /**
- * Validate and apply a coupon code against a base internship price.
+ * Validate and apply a coupon code against a base internship price (and optional domain).
  */
-export function applyCouponCode(basePrice, rawCode, coupons = []) {
+export function applyCouponCode(basePrice, rawCode, coupons = [], selectedDomain = null) {
   const safeBase = Math.max(0, Number(basePrice) || 0);
   const normalizedCode = String(rawCode || '').trim().toUpperCase();
 
@@ -83,6 +85,7 @@ export function applyCouponCode(basePrice, rawCode, coupons = []) {
       coupon: null,
       discountAmount: 0,
       finalPrice: safeBase,
+      sendCredentials: true,
       message: ''
     };
   }
@@ -96,6 +99,7 @@ export function applyCouponCode(basePrice, rawCode, coupons = []) {
       coupon: null,
       discountAmount: 0,
       finalPrice: safeBase,
+      sendCredentials: true,
       message: `Coupon code "${normalizedCode}" is not valid.`
     };
   }
@@ -106,8 +110,34 @@ export function applyCouponCode(basePrice, rawCode, coupons = []) {
       coupon: null,
       discountAmount: 0,
       finalPrice: safeBase,
+      sendCredentials: true,
       message: `Coupon code "${normalizedCode}" is currently inactive or expired.`
     };
+  }
+
+  const couponDomain = String(matched.domain || 'All').trim();
+  if (couponDomain && couponDomain.toLowerCase() !== 'all') {
+    const cleanSelected = String(selectedDomain || '').trim();
+    if (!cleanSelected) {
+      return {
+        valid: false,
+        coupon: null,
+        discountAmount: 0,
+        finalPrice: safeBase,
+        sendCredentials: matched.sendCredentials !== false,
+        message: `Please select "${couponDomain}" domain to use coupon "${normalizedCode}".`
+      };
+    }
+    if (cleanSelected.toLowerCase() !== couponDomain.toLowerCase()) {
+      return {
+        valid: false,
+        coupon: null,
+        discountAmount: 0,
+        finalPrice: safeBase,
+        sendCredentials: matched.sendCredentials !== false,
+        message: `Coupon "${normalizedCode}" is only valid for ${couponDomain}.`
+      };
+    }
   }
 
   let discountAmount = 0;
@@ -125,6 +155,7 @@ export function applyCouponCode(basePrice, rawCode, coupons = []) {
     coupon: matched,
     discountAmount,
     finalPrice,
+    sendCredentials: matched.sendCredentials !== false,
     message:
       matched.discountType === 'percent'
         ? `${matched.code} applied: ${matched.discountValue}% OFF (Save ₹${discountAmount})`

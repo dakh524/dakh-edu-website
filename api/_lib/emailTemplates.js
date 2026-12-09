@@ -140,7 +140,8 @@ export function getPaymentApprovalEmailHtml({
   domain,
   internNumber,
   loginEmail,
-  password
+  password,
+  includeCredentials = true
 }) {
   const displayLoginId = internNumber || loginEmail || 'Your Registered Email';
   const displayPassword = password || 'Provided during registration';
@@ -170,7 +171,7 @@ export function getPaymentApprovalEmailHtml({
                 DAKH EDU SOLUTIONS
               </h1>
               <p style="color:#d1fae5;font-size:14px;font-weight:600;margin:0;">
-                Official Internship Offer Letter & Credentials
+                ${includeCredentials ? 'Official Internship Offer Letter & Credentials' : 'Official Internship Offer Letter'}
               </p>
             </td>
           </tr>
@@ -190,6 +191,7 @@ export function getPaymentApprovalEmailHtml({
                 Your official internship offer letter is attached to this email as a PDF. Please review it and keep a copy for your records.
               </p>
 
+              ${includeCredentials ? `
               <!-- Credentials Box -->
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #7c3aed;border-radius:8px;padding:18px 20px;margin-bottom:24px;">
                 <tr>
@@ -221,6 +223,11 @@ export function getPaymentApprovalEmailHtml({
               <p style="font-size:14px;line-height:1.6;color:#475569;margin:0 0 22px 0;">
                 You can find your internship schedule and onboarding instructions in the dashboard.
               </p>
+              ` : `
+              <p style="font-size:14px;line-height:1.6;color:#475569;margin:0 0 22px 0;">
+                Your official Intern ID is <strong style="font-family:monospace;color:#7c3aed;">${displayLoginId}</strong>. Please join the mandatory WhatsApp group below for onboarding instructions and batch updates.
+              </p>
+              `}
 
               <!-- Mandatory WhatsApp Group Box -->
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f0fdf4;border:1px solid #bbf7d0;border-left:4px solid #16a34a;border-radius:10px;padding:18px 20px;margin-bottom:24px;">

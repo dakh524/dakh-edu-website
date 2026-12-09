@@ -261,10 +261,10 @@ const ApplyInternship = () => {
     }
   };
 
-  // Dynamic Coupon Code evaluation (managed from Admin Dashboard)
+  // Dynamic Coupon Code evaluation (managed from Admin Dashboard, with optional Domain restriction)
   const couponResult = useMemo(() => {
-    return applyCouponCode(basePrice, appliedCouponCode, pricingConfig.coupons);
-  }, [basePrice, appliedCouponCode, pricingConfig.coupons]);
+    return applyCouponCode(basePrice, appliedCouponCode, pricingConfig.coupons, formData.domain);
+  }, [basePrice, appliedCouponCode, pricingConfig.coupons, formData.domain]);
 
   const isCouponApplied = couponResult.valid;
   const finalPrice = isCouponApplied ? couponResult.finalPrice : basePrice;
@@ -276,7 +276,7 @@ const ApplyInternship = () => {
       setCouponError('');
       return;
     }
-    const check = applyCouponCode(basePrice, cleaned, pricingConfig.coupons);
+    const check = applyCouponCode(basePrice, cleaned, pricingConfig.coupons, formData.domain);
     if (!check.valid) {
       setAppliedCouponCode('');
       setCouponError(check.message || 'Invalid or inactive coupon code.');
@@ -819,10 +819,10 @@ const ApplyInternship = () => {
                           <span>🎉 {couponResult.message}</span>
                         </div>
                       )}
-                      {couponError && (
+                      {(couponError || (appliedCouponCode && !couponResult.valid && couponResult.message)) && (
                         <div className="mt-1.5 text-xs font-bold text-rose-600 flex items-center gap-1">
                           <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                          <span>{couponError}</span>
+                          <span>{couponError || couponResult.message}</span>
                         </div>
                       )}
                     </div>

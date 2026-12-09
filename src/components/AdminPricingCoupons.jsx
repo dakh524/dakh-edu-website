@@ -15,6 +15,19 @@ import {
 import { supabase } from '../lib/supabase';
 import { DEFAULT_PRICING_CONFIG, fetchLivePricingConfig } from '../utils/pricingUtils';
 
+const COUPON_DOMAINS = [
+  'All',
+  'AWS Cloud Foundations',
+  'PCB Design',
+  'Web Development',
+  'Full Stack Development',
+  'Generative AI',
+  'Vibe Coding',
+  'Data Science',
+  'UI/UX Design',
+  'App Development'
+];
+
 const AdminPricingCoupons = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -30,6 +43,8 @@ const AdminPricingCoupons = () => {
   const [newCode, setNewCode] = useState('');
   const [newDiscountType, setNewDiscountType] = useState('flat'); // 'flat' | 'percent'
   const [newDiscountValue, setNewDiscountValue] = useState('100');
+  const [newDomain, setNewDomain] = useState('All');
+  const [newSendCredentials, setNewSendCredentials] = useState(true);
   const [newDescription, setNewDescription] = useState('');
 
   const loadConfig = async () => {
@@ -131,6 +146,8 @@ const AdminPricingCoupons = () => {
         code: cleanedCode,
         discountType: newDiscountType,
         discountValue: numericVal,
+        domain: newDomain || 'All',
+        sendCredentials: Boolean(newSendCredentials),
         active: true,
         description:
           newDescription.trim() ||
@@ -152,7 +169,25 @@ const AdminPricingCoupons = () => {
 
     setNewCode('');
     setNewDiscountValue('100');
+    setNewDomain('All');
+    setNewSendCredentials(true);
     setNewDescription('');
+  };
+
+  const handleToggleCouponCredentials = async (code) => {
+    const updatedCoupons = coupons.map((c) =>
+      c.code === code ? { ...c, sendCredentials: c.sendCredentials === false } : c
+    );
+    await persistConfig(
+      {
+        onlinePrice: Number(onlinePrice) || 0,
+        offlinePrice: Number(offlinePrice) || 0,
+        originalPrice: Number(originalPrice) || 0,
+        offerBadgeText,
+        coupons: updatedCoupons
+      },
+      `Portal credentials setting updated for "${code}".`
+    );
   };
 
   const handleToggleCoupon = async (code) => {
@@ -394,13 +429,44 @@ const AdminPricingCoupons = () => {
 
             <div>
               <label className="block text-[11px] font-extrabold text-slate-700 uppercase mb-1">
+                Domain
+              </label>
+              <select
+                value={newDomain}
+                onChange={(e) => setNewDomain(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white font-bold text-sm text-slate-900 focus:border-purple-500 outline-none"
+              >
+                {COUPON_DOMAINS.map((dm) => (
+                  <option key={dm} value={dm}>
+                    {dm === 'All' ? 'All Domains' : dm}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-extrabold text-slate-700 uppercase mb-1">
+                Send Portal Credentials?
+              </label>
+              <select
+                value={newSendCredentials ? 'yes' : 'no'}
+                onChange={(e) => setNewSendCredentials(e.target.value === 'yes')}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white font-bold text-sm text-slate-900 focus:border-purple-500 outline-none"
+              >
+                <option value="yes">Yes — Send Login &amp; Password</option>
+                <option value="no">No — Skip Credentials (Event Winner)</option>
+              </select>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-[11px] font-extrabold text-slate-700 uppercase mb-1">
                 Label / Note (Optional)
               </label>
               <input
                 type="text"
                 value={newDescription}
                 onChange={(e) => setNewDescription(e.target.value)}
-                placeholder="e.g. College Fest Offer"
+                placeholder="e.g. College Fest Winner / Event Offer"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white font-medium text-sm text-slate-900 focus:border-purple-500 outline-none"
               />
             </div>
@@ -423,8 +489,10 @@ const AdminPricingCoupons = () => {
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-black uppercase tracking-wider text-slate-500">
                 <th className="py-3.5 px-4">Code</th>
+                <th className="py-3.5 px-4">Domain</th>
                 <th className="py-3.5 px-4">Discount</th>
                 <th className="py-3.5 px-4">Final Online Price</th>
+                <th className="py-3.5 px-4">Portal Credentials</th>
                 <th className="py-3.5 px-4">Note</th>
                 <th className="py-3.5 px-4">Status</th>
                 <th className="py-3.5 px-4 text-right">Actions</th>
@@ -433,7 +501,7 @@ const AdminPricingCoupons = () => {
             <tbody className="divide-y divide-slate-100 text-sm">
               {coupons.length === 0 ? (
                 <tr>
-                  <td colSpan="6" className="py-10 text-center text-slate-400 font-semibold">
+                  <td colSpan="8" className="py-10 text-center text-slate-400 font-semibold">
                     No coupon codes configured yet. Add one above!
                   </td>
                 </tr>
@@ -445,11 +513,17 @@ const AdminPricingCoupons = () => {
                       ? Math.round((base * coupon.discountValue) / 100)
                       : Math.min(base, coupon.discountValue);
                   const previewFinal = Math.max(0, base - disc);
+                  const sendsCreds = coupon.sendCredentials !== false;
 
                   return (
                     <tr key={coupon.code} className="hover:bg-slate-50/70 transition-colors">
                       <td className="py-3.5 px-4 font-mono font-black text-[#620866]">
                         {coupon.code}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-purple-50 text-purple-800 border border-purple-200 whitespace-nowrap">
+                          {!coupon.domain || coupon.domain === 'All' ? 'All Domains' : coupon.domain}
+                        </span>
                       </td>
                       <td className="py-3.5 px-4">
                         <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-extrabold bg-orange-50 text-orange-700 border border-orange-200">
@@ -458,8 +532,23 @@ const AdminPricingCoupons = () => {
                             : `₹${coupon.discountValue} OFF`}
                         </span>
                       </td>
-                      <td className="py-3.5 px-4 font-bold text-slate-800">
+                      <td className="py-3.5 px-4 font-bold text-slate-800 whitespace-nowrap">
                         ₹{base} → <span className="text-emerald-700 font-black">₹{previewFinal}</span>
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleCouponCredentials(coupon.code)}
+                          disabled={saving}
+                          title="Click to toggle whether portal credentials are emailed for this coupon"
+                          className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold border cursor-pointer transition-colors ${
+                            sendsCreds
+                              ? 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border-indigo-200'
+                              : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200'
+                          }`}
+                        >
+                          {sendsCreds ? 'Send Credentials' : 'No Credentials'}
+                        </button>
                       </td>
                       <td className="py-3.5 px-4 text-xs text-slate-500 font-medium">
                         {coupon.description || '—'}

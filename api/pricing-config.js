@@ -14,6 +14,8 @@ const DEFAULT_CONFIG = {
       code: 'EXTRABONUS',
       discountType: 'flat',
       discountValue: 100,
+      domain: 'All',
+      sendCredentials: true,
       active: true,
       description: 'Flat ₹100 Special Discount'
     }
@@ -57,6 +59,8 @@ function sanitizeConfig(raw) {
       code,
       discountType,
       discountValue,
+      domain: String(item.domain || 'All').trim().slice(0, 80) || 'All',
+      sendCredentials: item.sendCredentials !== false,
       active: item.active !== false,
       description: String(item.description || '').trim().slice(0, 100)
     });
