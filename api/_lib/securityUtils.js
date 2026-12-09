@@ -216,16 +216,7 @@ export function evaluateCouponOnServer({
   }
 
   const couponDomain = String(matched.domain || 'All').trim();
-  const isGlobalOrProjectBased =
-    !couponDomain ||
-    couponDomain.toLowerCase() === 'all' ||
-    couponDomain.toLowerCase() === 'project based';
-
-  if (!isGlobalOrProjectBased) {
-    if (!selectedDomain || selectedDomain.trim().toLowerCase() !== couponDomain.toLowerCase()) {
-      return { valid: false, error: `Coupon "${cleanCode}" is only valid for ${couponDomain}.` };
-    }
-  }
+  const lockedDomain = couponDomain && couponDomain.toLowerCase() !== 'all' ? couponDomain : null;
 
   let discountAmount = 0;
   if (matched.discountType === 'percent') {
@@ -240,6 +231,7 @@ export function evaluateCouponOnServer({
     appliedCoupon: matched.code,
     discountAmount,
     finalPrice: Math.max(0, safeBase - discountAmount),
+    lockedDomain,
     sendCredentials: matched.sendCredentials !== false
   };
 }

@@ -267,7 +267,10 @@ const ApplyInternship = () => {
   }, [basePrice, appliedCouponCode, pricingConfig.coupons, formData.domain]);
 
   const isCouponApplied = couponResult.valid;
+  const lockedCouponDomain = isCouponApplied ? (couponResult.lockedDomain || null) : null;
+  const effectiveDomain = lockedCouponDomain || formData.domain;
   const finalPrice = isCouponApplied ? couponResult.finalPrice : basePrice;
+  const isFreeRegistration = finalPrice === 0;
 
   const handleApplyCoupon = () => {
     const cleaned = couponInput.trim().toUpperCase();
@@ -283,6 +286,16 @@ const ApplyInternship = () => {
     } else {
       setAppliedCouponCode(cleaned);
       setCouponError('');
+      if (check.lockedDomain) {
+        setFormData((prev) => ({ ...prev, domain: check.lockedDomain }));
+      }
+      if (check.finalPrice === 0) {
+        setFormData((prev) => ({
+          ...prev,
+          ...(check.lockedDomain ? { domain: check.lockedDomain } : {}),
+          paymentCompleted: true
+        }));
+      }
     }
   };
 
@@ -290,6 +303,9 @@ const ApplyInternship = () => {
     setCouponInput('');
     setAppliedCouponCode('');
     setCouponError('');
+    if (lockedCouponDomain && !ACTIVE_INTERNSHIPS.includes(lockedCouponDomain)) {
+      setFormData((prev) => ({ ...prev, domain: '' }));
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -308,15 +324,21 @@ const ApplyInternship = () => {
 
     const finalDepartment = (isOtherDept ? customDepartment.trim() : formData.department) || 'Other';
 
-    if (!formData.utr || !formData.utr.trim()) {
-      alert("Transaction ID / UTR number is mandatory. Please enter your UPI / Bank reference ID to proceed.");
-      return;
+    if (!isFreeRegistration) {
+      if (!formData.utr || !formData.utr.trim()) {
+        alert("Transaction ID / UTR number is mandatory. Please enter your UPI / Bank reference ID to proceed.");
+        return;
+      }
+
+      if (!formData.paymentCompleted) {
+        alert(`Please confirm that you have completed the payment of ₹${finalPrice} via QR code / UPI.`);
+        return;
+      }
     }
 
-    if (!formData.paymentCompleted) {
-      alert(`Please confirm that you have completed the payment of ₹${finalPrice} via QR code / UPI.`);
-      return;
-    }
+    const effectiveUtr = isFreeRegistration
+      ? (isCouponApplied ? `FREE_${couponResult.coupon.code}` : 'FREE_0')
+      : formData.utr.trim();
 
     setIsSubmitting(true);
     try {
@@ -349,12 +371,12 @@ const ApplyInternship = () => {
           college: formData.college,
           department: finalDepartment,
           yearOfStudy: formData.year,
-          domain: formData.domain,
+          domain: effectiveDomain,
           mode,
           planName: finalPlanName,
           couponCode: isCouponApplied ? couponResult.coupon.code : '',
           referralCode: formData.referral.trim() || null,
-          utrNumber: formData.utr.trim(),
+          utrNumber: effectiveUtr,
           paymentCompleted: true,
           internshipDuration: computedSchedule.durationLabel || null,
           startDate: computedSchedule.startDateFormatted || null,
@@ -379,15 +401,15 @@ const ApplyInternship = () => {
           full_name: formData.fullName,
           email: formData.email,
           intern_number: internNumber,
-          domain: formData.domain
+          domain: effectiveDomain
         }]);
         
         setCredentials({
           email: formData.email,
           intern_number: internNumber,
           registration_id: registrationId,
-          payment_completed: !!formData.paymentCompleted,
-          utr_number: formData.utr || null
+          payment_completed: true,
+          utr_number: isFreeRegistration ? null : effectiveUtr
         });
       }
 
@@ -398,7 +420,8 @@ const ApplyInternship = () => {
       // Prepare WhatsApp link for manual acknowledgement when touched on thank-you screen
       const couponLine = isCouponApplied ? `\nCoupon Applied: ${couponResult.coupon.code} (-₹${couponResult.discountAmount})` : '';
       const referralLine = formData.referral.trim() ? `\nReferral Code: ${formData.referral.trim()}` : '';
-      const whatsappMessage = `Hi DAKH Team, I have registered for the Internship.\n\nName: ${formData.fullName}\nCollege: ${formData.college}\nDepartment: ${finalDepartment}\nYear: ${formData.year}\nDomain: ${formData.domain}\nPlan: ${finalPlanName}\nMode: ${mode}\nDuration: ${computedSchedule.durationLabel}\nSchedule: ${computedSchedule.startDateFormatted} to ${computedSchedule.endDateFormatted}${couponLine}${referralLine}\nAmount Paid: ₹${finalPrice}\nPhone: ${formData.phone}\nEmail: ${formData.email}\nTransaction ID: ${formData.utr}`;
+      const txnLine = isFreeRegistration ? '' : `\nTransaction ID: ${effectiveUtr}`;
+      const whatsappMessage = `Hi DAKH Team, I have registered for the Internship.\n\nName: ${formData.fullName}\nCollege: ${formData.college}\nDepartment: ${finalDepartment}\nYear: ${formData.year}\nDomain: ${effectiveDomain}\nPlan: ${finalPlanName}\nMode: ${mode}\nDuration: ${computedSchedule.durationLabel}\nSchedule: ${computedSchedule.startDateFormatted} to ${computedSchedule.endDateFormatted}${couponLine}${referralLine}\nAmount Paid: ₹${finalPrice}\nPhone: ${formData.phone}\nEmail: ${formData.email}${txnLine}`;
       const whatsappUrl = `https://wa.me/918778317180?text=${encodeURIComponent(whatsappMessage)}`;
       setSubmittedWhatsappUrl(whatsappUrl);
 
@@ -732,12 +755,33 @@ const ApplyInternship = () => {
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <select required name="domain" value={formData.domain} onChange={handleChange} className="w-full border-2 border-gray-300 rounded-xl p-3 text-gray-900 font-medium focus:border-purple-500 focus:outline-none bg-white">
-                      <option value="" disabled>Select Domain</option>
-                      {ACTIVE_INTERNSHIPS.map((dom) => (
-                        <option key={dom} value={dom}>{dom}</option>
-                      ))}
-                    </select>
+                    <div>
+                      <select
+                        required
+                        name="domain"
+                        value={effectiveDomain}
+                        disabled={Boolean(lockedCouponDomain)}
+                        onChange={handleChange}
+                        className={`w-full border-2 rounded-xl p-3 font-medium focus:border-purple-500 focus:outline-none ${
+                          lockedCouponDomain
+                            ? 'border-purple-300 bg-purple-50 text-purple-900 font-bold cursor-not-allowed'
+                            : 'border-gray-300 bg-white text-gray-900'
+                        }`}
+                      >
+                        <option value="" disabled>Select Domain</option>
+                        {lockedCouponDomain && !ACTIVE_INTERNSHIPS.includes(lockedCouponDomain) && (
+                          <option value={lockedCouponDomain}>{lockedCouponDomain}</option>
+                        )}
+                        {ACTIVE_INTERNSHIPS.map((dom) => (
+                          <option key={dom} value={dom}>{dom}</option>
+                        ))}
+                      </select>
+                      {lockedCouponDomain && (
+                        <p className="mt-1 text-[11px] font-bold text-purple-700">
+                          Domain automatically set to &ldquo;{lockedCouponDomain}&rdquo; by coupon {couponResult.coupon.code}.
+                        </p>
+                      )}
+                    </div>
 
                     {/* Coupon Code Field (with live Apply / Discount) */}
                     <div>
@@ -970,76 +1014,100 @@ const ApplyInternship = () => {
                     )}
                   </div>
 
-                  <div className="bg-[#ffce00] p-6 rounded-2xl flex flex-col items-center justify-center text-center mt-4 shadow-sm">
-                    <div className="font-black text-lg tracking-wider mb-2">PAY INTERNSHIP FEE (OPTIONAL NOW)</div>
-                    <p className="text-xs text-gray-800 font-semibold mb-3 max-w-md">
-                      You can pay now via UPI or QR code, or submit your registration first and complete payment details later.
-                    </p>
-                    <div className="mb-3 px-3.5 py-1 bg-white/80 text-gray-900 font-bold text-xs rounded-full uppercase tracking-wider shadow-xs flex items-center gap-1.5">
-                      <span>{isOffline ? '🏢' : '🌐'}</span>
-                      <span>
-                        {mode} Mode • {isCouponApplied ? `${couponResult.coupon.code} Applied ₹${finalPrice}` : `${offerBadgeText} ₹${basePrice}`}
-                      </span>
-                    </div>
-                    <div className="bg-white p-3 rounded-xl shadow-md mb-4">
-                      <img src={qrCodeUrl} alt="UPI QR Code" className="w-40 h-40 object-contain" />
-                    </div>
-                    <div className="text-sm font-bold text-gray-800 uppercase tracking-widest mb-1">Payee Name</div>
-                    <div className="text-xl font-black text-gray-900 mb-4">Mr DHIVAKAR B</div>
-                    
-                    <div className="text-sm font-bold text-gray-800 uppercase tracking-widest mb-1">UPI ID</div>
-                    <div className="text-lg font-bold text-gray-900 mb-6 bg-white/50 px-4 py-1 rounded-full">dhivakar.9640@waaxis</div>
-                    
-                    <div className="text-sm font-bold text-gray-800 uppercase tracking-widest mb-1">Selected Fee ({mode})</div>
-                    <div className="text-5xl font-black text-gray-900 flex items-center justify-center gap-2">
-                      {isCouponApplied && basePrice > finalPrice && (
-                        <span className="text-2xl text-gray-600 line-through font-bold">₹{basePrice}</span>
+                  {isFreeRegistration ? (
+                    <div className="bg-emerald-50 border-2 border-emerald-300 p-6 rounded-2xl flex flex-col items-center justify-center text-center mt-4 shadow-sm">
+                      <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-emerald-600 text-white text-xs font-black uppercase tracking-wider mb-3">
+                        <CheckCircle2 className="w-4 h-4" /> 100% Free — No Payment Required
+                      </div>
+                      <div className="text-4xl font-black text-emerald-900 flex items-center justify-center gap-2 mb-1">
+                        {isCouponApplied && basePrice > finalPrice && (
+                          <span className="text-xl text-emerald-700/60 line-through font-bold">₹{basePrice}</span>
+                        )}
+                        <span>₹0</span>
+                      </div>
+                      {isCouponApplied && (
+                        <p className="text-xs font-extrabold text-emerald-800 mt-1">
+                          🎉 {couponResult.message}
+                        </p>
                       )}
-                      <div className="flex items-center gap-1 text-gray-900">
-                        <span>₹</span>{finalPrice}
-                      </div>
+                      <p className="text-xs text-emerald-700 font-semibold mt-2 max-w-md">
+                        No UPI payment or Transaction ID / UTR is needed. Simply click Submit Registration below!
+                      </p>
                     </div>
-                    {isCouponApplied && (
-                      <div className="mt-2 text-xs font-black text-emerald-900 bg-emerald-300/80 px-3 py-1 rounded-full uppercase tracking-wider">
-                        {couponResult.message}
+                  ) : (
+                    <>
+                      <div className="bg-[#ffce00] p-6 rounded-2xl flex flex-col items-center justify-center text-center mt-4 shadow-sm">
+                        <div className="font-black text-lg tracking-wider mb-2">PAY INTERNSHIP FEE (OPTIONAL NOW)</div>
+                        <p className="text-xs text-gray-800 font-semibold mb-3 max-w-md">
+                          You can pay now via UPI or QR code, or submit your registration first and complete payment details later.
+                        </p>
+                        <div className="mb-3 px-3.5 py-1 bg-white/80 text-gray-900 font-bold text-xs rounded-full uppercase tracking-wider shadow-xs flex items-center gap-1.5">
+                          <span>{isOffline ? '🏢' : '🌐'}</span>
+                          <span>
+                            {mode} Mode • {isCouponApplied ? `${couponResult.coupon.code} Applied ₹${finalPrice}` : `${offerBadgeText} ₹${basePrice}`}
+                          </span>
+                        </div>
+                        <div className="bg-white p-3 rounded-xl shadow-md mb-4">
+                          <img src={qrCodeUrl} alt="UPI QR Code" className="w-40 h-40 object-contain" />
+                        </div>
+                        <div className="text-sm font-bold text-gray-800 uppercase tracking-widest mb-1">Payee Name</div>
+                        <div className="text-xl font-black text-gray-900 mb-4">Mr DHIVAKAR B</div>
+                        
+                        <div className="text-sm font-bold text-gray-800 uppercase tracking-widest mb-1">UPI ID</div>
+                        <div className="text-lg font-bold text-gray-900 mb-6 bg-white/50 px-4 py-1 rounded-full">dhivakar.9640@waaxis</div>
+                        
+                        <div className="text-sm font-bold text-gray-800 uppercase tracking-widest mb-1">Selected Fee ({mode})</div>
+                        <div className="text-5xl font-black text-gray-900 flex items-center justify-center gap-2">
+                          {isCouponApplied && basePrice > finalPrice && (
+                            <span className="text-2xl text-gray-600 line-through font-bold">₹{basePrice}</span>
+                          )}
+                          <div className="flex items-center gap-1 text-gray-900">
+                            <span>₹</span>{finalPrice}
+                          </div>
+                        </div>
+                        {isCouponApplied && (
+                          <div className="mt-2 text-xs font-black text-emerald-900 bg-emerald-300/80 px-3 py-1 rounded-full uppercase tracking-wider">
+                            {couponResult.message}
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
 
-                  <div className="mt-2">
-                    <label className="block text-xs font-bold text-gray-700 mb-1">
-                      Transaction ID / UTR No. <span className="text-rose-500 font-extrabold">* (Required)</span>
-                    </label>
-                    <input 
-                      type="text" 
-                      name="utr" 
-                      required 
-                      placeholder="Enter 12-digit UPI / UTR Transaction ID *" 
-                      value={formData.utr} 
-                      onChange={(e) => {
-                        handleChange(e);
-                        if (e.target.value.trim().length > 3) {
-                          setFormData(prev => ({ ...prev, utr: e.target.value, paymentCompleted: true }));
-                        }
-                      }} 
-                      className="w-full border-2 border-gray-300 rounded-xl p-3 text-gray-900 font-medium focus:border-purple-500 focus:outline-none" 
-                    />
-                  </div>
-                  
-                  <div className="p-4 border-2 border-gray-300 rounded-xl bg-gray-50 flex items-center gap-3">
-                    <input 
-                      type="checkbox" 
-                      id="paymentCompleted" 
-                      name="paymentCompleted"
-                      required
-                      checked={formData.paymentCompleted} 
-                      onChange={handleChange} 
-                      className="w-5 h-5 accent-purple-600"
-                    />
-                    <label htmlFor="paymentCompleted" className="font-bold text-gray-800 cursor-pointer text-sm">
-                      I have completed the payment of ₹{finalPrice} via QR code / UPI. *
-                    </label>
-                  </div>
+                      <div className="mt-2">
+                        <label className="block text-xs font-bold text-gray-700 mb-1">
+                          Transaction ID / UTR No. <span className="text-rose-500 font-extrabold">* (Required)</span>
+                        </label>
+                        <input 
+                          type="text" 
+                          name="utr" 
+                          required 
+                          placeholder="Enter 12-digit UPI / UTR Transaction ID *" 
+                          value={formData.utr} 
+                          onChange={(e) => {
+                            handleChange(e);
+                            if (e.target.value.trim().length > 3) {
+                              setFormData(prev => ({ ...prev, utr: e.target.value, paymentCompleted: true }));
+                            }
+                          }} 
+                          className="w-full border-2 border-gray-300 rounded-xl p-3 text-gray-900 font-medium focus:border-purple-500 focus:outline-none" 
+                        />
+                      </div>
+                      
+                      <div className="p-4 border-2 border-gray-300 rounded-xl bg-gray-50 flex items-center gap-3">
+                        <input 
+                          type="checkbox" 
+                          id="paymentCompleted" 
+                          name="paymentCompleted"
+                          required
+                          checked={formData.paymentCompleted} 
+                          onChange={handleChange} 
+                          className="w-5 h-5 accent-purple-600"
+                        />
+                        <label htmlFor="paymentCompleted" className="font-bold text-gray-800 cursor-pointer text-sm">
+                          I have completed the payment of ₹{finalPrice} via QR code / UPI. *
+                        </label>
+                      </div>
+                    </>
+                  )}
 
                   <button 
                     type="submit" 

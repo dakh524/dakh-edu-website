@@ -111,14 +111,15 @@ await test('evaluateCouponOnServer rejects expired, over-limit, and domain-misma
   assert.equal(limitRes.valid, false);
   assert.ok(limitRes.error.includes('usage limit'));
 
-  const domainMismatch = evaluateCouponOnServer({
+  const domainLock = evaluateCouponOnServer({
     basePrice: 399,
     couponCode: 'AWSWIN',
     coupons,
     selectedDomain: 'Web Development',
     todayYmd: '2026-12-09'
   });
-  assert.equal(domainMismatch.valid, false);
+  assert.equal(domainLock.valid, true);
+  assert.equal(domainLock.lockedDomain, 'AWS Cloud Foundations');
 
   const validEventWinner = evaluateCouponOnServer({
     basePrice: 399,
@@ -129,6 +130,7 @@ await test('evaluateCouponOnServer rejects expired, over-limit, and domain-misma
   });
   assert.equal(validEventWinner.valid, true);
   assert.equal(validEventWinner.finalPrice, 0);
+  assert.equal(validEventWinner.lockedDomain, 'Project Based');
   assert.equal(validEventWinner.sendCredentials, false);
 });
 

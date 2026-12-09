@@ -73,8 +73,8 @@ export default async function handler(req, res) {
     if (!fullName || !cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return res.status(400).json({ error: 'Valid full name and email address are required.' });
     }
-    if (!domain || !utrNumber || !String(utrNumber).trim()) {
-      return res.status(400).json({ error: 'Domain and payment UTR / reference number are required.' });
+    if (!domain && !couponCode) {
+      return res.status(400).json({ error: 'Internship domain is required.' });
     }
 
     const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -92,6 +92,18 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: priceEval.error || 'Invalid coupon code.' });
       }
 
+      const resolvedDomain = priceEval.lockedDomain || String(domain || '').trim();
+      if (!resolvedDomain) {
+        return res.status(400).json({ error: 'Internship domain is required.' });
+      }
+
+      const isFreeZero = Number(priceEval.finalPrice) === 0;
+      const cleanUtr = typeof utrNumber === 'string' ? utrNumber.trim() : '';
+      if (!isFreeZero && !cleanUtr) {
+        return res.status(400).json({ error: 'Payment UTR / transaction reference number is required.' });
+      }
+      const resolvedUtr = cleanUtr || (priceEval.appliedCoupon ? `FREE_${priceEval.appliedCoupon}` : 'FREE_0');
+
       const basePlanName = String(planName || `${mode} Internship`).trim().slice(0, 120);
       const finalPlanName = priceEval.appliedCoupon
         ? `${basePlanName} [Coupon: ${priceEval.appliedCoupon}]`
@@ -105,12 +117,12 @@ export default async function handler(req, res) {
         college: String(college || '').trim(),
         department: String(department || 'Other').trim(),
         year_of_study: String(yearOfStudy || '').trim(),
-        domain: String(domain).trim(),
+        domain: resolvedDomain,
         plan_name: finalPlanName,
         plan_price: String(priceEval.finalPrice),
         referral_code: referralCode ? String(referralCode).trim() : null,
-        utr_number: String(utrNumber).trim(),
-        payment_completed: Boolean(paymentCompleted),
+        utr_number: resolvedUtr,
+        payment_completed: Boolean(isFreeZero || paymentCompleted),
         ...(internshipDuration ? { internship_duration: String(internshipDuration).trim() } : {}),
         ...(startDate ? { start_date: String(startDate).trim() } : {}),
         ...(endDate ? { end_date: String(endDate).trim() } : {}),

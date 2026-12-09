@@ -151,33 +151,7 @@ export function applyCouponCode(basePrice, rawCode, coupons = [], selectedDomain
   }
 
   const couponDomain = String(matched.domain || 'All').trim();
-  const isGlobalOrProjectBased =
-    !couponDomain ||
-    couponDomain.toLowerCase() === 'all' ||
-    couponDomain.toLowerCase() === 'project based';
-  if (!isGlobalOrProjectBased) {
-    const cleanSelected = String(selectedDomain || '').trim();
-    if (!cleanSelected) {
-      return {
-        valid: false,
-        coupon: null,
-        discountAmount: 0,
-        finalPrice: safeBase,
-        sendCredentials: matched.sendCredentials !== false,
-        message: `Please select "${couponDomain}" domain to use coupon "${normalizedCode}".`
-      };
-    }
-    if (cleanSelected.toLowerCase() !== couponDomain.toLowerCase()) {
-      return {
-        valid: false,
-        coupon: null,
-        discountAmount: 0,
-        finalPrice: safeBase,
-        sendCredentials: matched.sendCredentials !== false,
-        message: `Coupon "${normalizedCode}" is only valid for ${couponDomain}.`
-      };
-    }
-  }
+  const lockedDomain = couponDomain && couponDomain.toLowerCase() !== 'all' ? couponDomain : null;
 
   let discountAmount = 0;
   if (matched.discountType === 'percent') {
@@ -194,6 +168,7 @@ export function applyCouponCode(basePrice, rawCode, coupons = [], selectedDomain
     coupon: matched,
     discountAmount,
     finalPrice,
+    lockedDomain,
     sendCredentials: matched.sendCredentials !== false,
     message:
       matched.discountType === 'percent'
