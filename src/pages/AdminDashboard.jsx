@@ -1319,6 +1319,7 @@ const AdminDashboard = () => {
   };
 
   const [approvingId, setApprovingId] = useState(null);
+  const [approvalChoiceModal, setApprovalChoiceModal] = useState(null); // { student, internNum, confirmedDuration, confirmedStart, confirmedEnd }
 
   // ---------------------------------------------------------------------------
   // Date helpers (strict UTC, support both ISO "YYYY-MM-DD" and "DD MMM YYYY")
@@ -1440,10 +1441,19 @@ const AdminDashboard = () => {
       if (!ok) return;
     }
 
-    // 6. Final general confirmation
-    if (!window.confirm(`Approve registration for ${student.full_name} and queue official Offer Letter email?`)) {
-      return;
-    }
+    // 6. Open Offer Letter choice modal instead of auto-sending Offer Letter immediately
+    setApprovalChoiceModal({
+      student,
+      internNum,
+      confirmedDuration,
+      confirmedStart,
+      confirmedEnd
+    });
+  };
+
+  const handleConfirmApproval = async (sendOfferLetter) => {
+    if (!approvalChoiceModal) return;
+    const { student, internNum, confirmedDuration, confirmedStart, confirmedEnd } = approvalChoiceModal;
 
     setApprovingId(student.id);
 
@@ -1455,7 +1465,7 @@ const AdminDashboard = () => {
         return;
       }
 
-      // 8. POST to API with ISO dates and computed end date
+      // 8. POST to API with ISO dates, computed end date, and Admin's Offer Letter choice
       const res = await fetch('/api/approve-registration', {
         method: 'POST',
         headers: {
@@ -1463,11 +1473,12 @@ const AdminDashboard = () => {
           'Authorization': `Bearer ${currentSession.access_token}`
         },
         body: JSON.stringify({
-          registrationId:    student.id,
+          registrationId: student.id,
           manualInternNumber: internNum,
           confirmedDuration,
           confirmedStartDate: confirmedStart,  // YYYY-MM-DD
-          confirmedEndDate:   confirmedEnd      // YYYY-MM-DD (inclusive, calculated)
+          confirmedEndDate: confirmedEnd,      // YYYY-MM-DD (inclusive, calculated)
+          sendOfferLetter: Boolean(sendOfferLetter)
         })
       });
 
@@ -1489,7 +1500,12 @@ const AdminDashboard = () => {
         throw new Error(result?.error || 'Failed to approve registration');
       }
 
-      alert("Registration approved! Offer letter email and portal credentials queued.");
+      setApprovalChoiceModal(null);
+      alert(
+        sendOfferLetter
+          ? 'Registration approved! Offer letter email and portal credentials queued.'
+          : 'Registration approved! Offer letter was NOT sent (saved for later / certificate-only). You can send it anytime via the Offer button.'
+      );
       fetchRegistrations();
     } catch (err) {
       alert("Error approving registration: " + err.message);
@@ -2350,7 +2366,11 @@ const AdminDashboard = () => {
                                       </span>
                                     ) : (
                                       <div className="flex items-center gap-1">
-                                        <span className="text-slate-400 font-medium">{reg.status === 'Approved' ? 'Pending' : 'Unapproved'}</span>
+                                        <span className="text-slate-400 font-medium">
+                                          {reg.status === 'Approved'
+                                            ? (reg.approval_email_status === 'deferred' ? 'Later / Skipped' : 'Pending')
+                                            : 'Unapproved'}
+                                        </span>
                                         {reg.status === 'Approved' && (
                                           <button
                                             type="button"
@@ -3055,6 +3075,85 @@ const AdminDashboard = () => {
                         fetchEmailLogs();
                       }}
                     />
+                  )}
+
+                  {/* Admin Approval Choice Modal: Send Offer Letter Now OR Later / Skip (Cert Only) */}
+                  {approvalChoiceModal && (
+                    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+                      <div className="bg-white rounded-3xl p-6 max-w-md w-full shadow-2xl border border-slate-100 space-y-4">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-10 h-10 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                              <CheckCircle2 className="w-5 h-5" />
+                            </div>
+                            <div>
+                              <h3 className="text-base font-black text-slate-900">Approve Registration</h3>
+                              <p className="text-xs text-slate-500 font-medium">Choose whether to send Offer Letter now or later</p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setApprovalChoiceModal(null)}
+                            disabled={approvingId === approvalChoiceModal.student.id}
+                            className="p-1.5 rounded-xl hover:bg-slate-100 text-slate-400 hover:text-slate-600 cursor-pointer"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        <div className="p-3.5 rounded-2xl bg-purple-50/70 border border-purple-100 space-y-1 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-black text-slate-900">{approvalChoiceModal.student.full_name}</span>
+                            <span className="font-mono font-bold text-purple-700 bg-white px-2 py-0.5 rounded border border-purple-200 text-[11px]">
+                              {approvalChoiceModal.internNum}
+                            </span>
+                          </div>
+                          <p className="text-purple-800 font-semibold">{approvalChoiceModal.student.domain}</p>
+                          <p className="text-slate-600 font-medium">
+                            Schedule: <strong>{approvalChoiceModal.confirmedStart}</strong> → <strong>{approvalChoiceModal.confirmedEnd}</strong> ({approvalChoiceModal.confirmedDuration})
+                          </p>
+                        </div>
+
+                        <p className="text-xs text-slate-600 leading-relaxed font-medium">
+                          Send the Official Offer Letter email right now, or approve without sending the Offer Letter (useful if the intern only needs a Certificate later).
+                        </p>
+
+                        <div className="flex flex-col gap-2.5 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => handleConfirmApproval(true)}
+                            disabled={approvingId === approvalChoiceModal.student.id}
+                            className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-extrabold text-xs flex items-center justify-center gap-2 shadow-md cursor-pointer disabled:opacity-50"
+                          >
+                            {approvingId === approvalChoiceModal.student.id ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <Send className="w-4 h-4" />
+                            )}
+                            Approve &amp; Send Offer Letter Now
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleConfirmApproval(false)}
+                            disabled={approvingId === approvalChoiceModal.student.id}
+                            className="w-full py-3 px-4 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-extrabold text-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                          >
+                            <Clock className="w-4 h-4" />
+                            Approve Only (Offer Later / Cert Only)
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setApprovalChoiceModal(null)}
+                            disabled={approvingId === approvalChoiceModal.student.id}
+                            className="w-full py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-xs cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    </div>
                   )}
 
                   {/* Modal for approving project & issuing Official 2-Page Completion Certificate (Admin Only) */}

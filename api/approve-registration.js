@@ -118,7 +118,8 @@ export default async function handler(req, res) {
     manualInternNumber,
     confirmedDuration,
     confirmedStartDate,
-    confirmedEndDate 
+    confirmedEndDate,
+    sendOfferLetter = true
   } = req.body || {};
 
   if (!registrationId) {
@@ -175,6 +176,31 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: error.message });
     }
 
+    const shouldSendOffer = sendOfferLetter !== false;
+
+    if (!shouldSendOffer) {
+      // Remove the auto-enqueued PAYMENT_APPROVED job so outbox/cron NEVER sends the Offer Letter automatically
+      await supabaseAdmin
+        .from('email_outbox')
+        .delete()
+        .eq('registration_id', registrationId)
+        .eq('event_type', 'PAYMENT_APPROVED');
+
+      await supabaseAdmin
+        .from('registrations')
+        .update({ approval_email_status: 'deferred' })
+        .eq('id', registrationId);
+
+      return res.status(200).json({
+        success: true,
+        offerLetterSent: false,
+        message: data.already_approved
+          ? 'Registration is already approved.'
+          : 'Registration approved! Offer letter was held/skipped — you can send it later or issue only the Certificate.',
+        registration: data
+      });
+    }
+
     // 4. Non-blocking trigger to process outbox immediately using server-side secret
     const cronSecret = process.env.CRON_SECRET;
     const internalKey = process.env.INTERNAL_WORKER_KEY || cronSecret;
@@ -196,6 +222,7 @@ export default async function handler(req, res) {
 
     return res.status(200).json({
       success: true,
+      offerLetterSent: true,
       message: data.already_approved 
         ? 'Registration is already approved.' 
         : 'Registration approved and offer letter email queued successfully.',
