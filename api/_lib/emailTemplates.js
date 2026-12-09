@@ -218,9 +218,29 @@ export function getPaymentApprovalEmailHtml({
                 </div>
               </div>
 
-              <p style="font-size:14px;line-height:1.6;color:#475569;margin:0 0 24px 0;">
+              <p style="font-size:14px;line-height:1.6;color:#475569;margin:0 0 22px 0;">
                 You can find your internship schedule and onboarding instructions in the dashboard.
               </p>
+
+              <!-- Mandatory WhatsApp Group Box -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f0fdf4;border:1px solid #bbf7d0;border-left:4px solid #16a34a;border-radius:10px;padding:18px 20px;margin-bottom:24px;">
+                <tr>
+                  <td>
+                    <h3 style="font-size:14px;font-weight:800;color:#14532d;text-transform:uppercase;letter-spacing:0.5px;margin:0 0 8px 0;">
+                      Mandatory: Join Official WhatsApp Group
+                    </h3>
+                    <p style="font-size:14px;line-height:1.6;color:#166534;margin:0 0 14px 0;">
+                      <strong>Joining this WhatsApp group is a MUST</strong> for all approved interns to receive daily batch updates, session links, project instructions, and certificate announcements.
+                    </p>
+                    <a href="https://chat.whatsapp.com/BwK71dS4yM1KOlc19xWklr" style="background:#16a34a;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:11px 22px;border-radius:8px;display:inline-block;">
+                      Join WhatsApp Group Now →
+                    </a>
+                    <div style="margin-top:10px;font-size:12px;color:#15803d;word-break:break-all;">
+                      Direct Link: <a href="https://chat.whatsapp.com/BwK71dS4yM1KOlc19xWklr" style="color:#15803d;text-decoration:underline;font-weight:600;">https://chat.whatsapp.com/BwK71dS4yM1KOlc19xWklr</a>
+                    </div>
+                  </td>
+                </tr>
+              </table>
 
               <hr style="border:none;border-top:1px solid #e2e8f0;margin:24px 0;" />
 
