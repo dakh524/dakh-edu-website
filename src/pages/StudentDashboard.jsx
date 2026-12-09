@@ -295,10 +295,6 @@ const StudentDashboard = () => {
   const [awsStarterTab, setAwsStarterTab] = useState('html');
   const [awsCodeCopied, setAwsCodeCopied] = useState(false);
   const [showDesktopWarning, setShowDesktopWarning] = useState(false);
-  
-  const [projectLink, setProjectLink] = useState('');
-  const [githubRepo, setGithubRepo] = useState('');
-  const [feedback, setFeedback] = useState('');
 
   const handleCopyAwsCode = (text) => {
     navigator.clipboard.writeText(text);
@@ -416,17 +412,6 @@ const StudentDashboard = () => {
     await supabase.auth.signOut();
     localStorage.removeItem('student_session');
     navigate('/student/login');
-  };
-
-  const handleFinalSubmit = (e) => {
-    e.preventDefault();
-    if (!projectLink || !githubRepo) {
-      alert("Please provide both Project Link and GitHub Repo before submitting.");
-      return;
-    }
-    const subject = `Final Project Submission - ${student?.full_name} (${student?.intern_number})`;
-    const body = `Intern Name: ${student?.full_name}\nIntern Number: ${student?.intern_number}\nDomain: ${student?.domain}\n\nProject Link: ${projectLink}\nGitHub Repository: ${githubRepo}\n\nFeedback/Experience:\n${feedback}`;
-    window.location.href = `mailto:dakhedusolution@gmail.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   };
 
   const handleMarkCompleted = async (module) => {
@@ -1192,61 +1177,44 @@ const StudentDashboard = () => {
               <Code2 className="w-4 h-4 text-purple-500" />
               Final Submission
             </h3>
-            <p className="text-xs text-slate-500 mb-4 leading-relaxed relative z-10">
-              Completed your capstone project? Submit your live demo, GitHub repository, and project details through our official submission form.
+            <p className="text-xs text-slate-600 mb-4 leading-relaxed relative z-10 font-medium">
+              Submit your internship work exclusively through our official Google Form. You can choose <strong>either</strong> of the two submission methods below:
             </p>
+
+            <div className="space-y-3 mb-4 relative z-10">
+              {/* Option 1: Task-Based Submission */}
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                <p className="text-xs font-extrabold text-[#111827] mb-1.5">
+                  Option 1: Task-Based Submission
+                </p>
+                <ul className="space-y-1 text-[11px] text-slate-600 leading-relaxed list-disc pl-4">
+                  <li>Combine all completed internship tasks into a single report.</li>
+                  <li>Upload the report to Google Drive.</li>
+                  <li>Set access to <strong className="text-slate-800">&ldquo;Anyone with the link – Viewer&rdquo;</strong>.</li>
+                  <li>Submit the Google Drive link through the official Google Form.</li>
+                </ul>
+              </div>
+
+              {/* Option 2: Direct Project Submission */}
+              <div className="p-3.5 rounded-xl bg-purple-50/60 border border-purple-200/70">
+                <p className="text-xs font-extrabold text-purple-950 mb-1.5">
+                  Option 2: Direct Project Submission
+                </p>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  If you have selected a direct project from the internship handbook, you can submit your completed project directly through the Google Form without completing the individual tasks.
+                </p>
+              </div>
+            </div>
+
             <a
               href="https://docs.google.com/forms/d/e/1FAIpQLScL2eZM6LXtJ1H8kiql2iZeh7RB18radFzSRy7DAvCJi6uubA/viewform"
               target="_blank"
               rel="noopener noreferrer"
-              className="w-full py-3 px-4 bg-gradient-to-r from-[#620866] to-purple-600 hover:from-[#4f0653] hover:to-purple-700 text-white font-bold text-xs rounded-xl transition-all shadow-md flex items-center justify-center gap-2 mb-4 relative z-10"
+              className="w-full py-3 px-4 bg-gradient-to-r from-[#620866] to-purple-600 hover:from-[#4f0653] hover:to-purple-700 text-white font-bold text-xs rounded-xl transition-all shadow-md flex items-center justify-center gap-2 relative z-10"
             >
               <ExternalLink className="w-4 h-4" />
               Open Project Submission Form 2026
             </a>
-            <div className="relative z-10 pt-3 border-t border-slate-100">
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-3">
-                Or Send Backup Copy via Email
-              </p>
-              <form onSubmit={handleFinalSubmit} className="space-y-3">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Project Link (Live)</label>
-                  <input 
-                    type="url" 
-                    required
-                    value={projectLink}
-                    onChange={(e) => setProjectLink(e.target.value)}
-                    placeholder="https://your-project.vercel.app"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-slate-900 bg-slate-50 text-xs focus:border-purple-500 focus:ring-1 focus:ring-purple-500 outline-none transition-all"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">GitHub Repository</label>
-                  <input 
-                    type="url" 
-                    required
-                    value={githubRepo}
-                    onChange={(e) => setGithubRepo(e.target.value)}
-                    placeholder="https://github.com/username/repo"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-slate-900 bg-slate-50 text-xs focus:border-purple-500 focus:ring-1 focus:ring-purple-500 outline-none transition-all"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Feedback / Experience</label>
-                  <textarea 
-                    value={feedback}
-                    onChange={(e) => setFeedback(e.target.value)}
-                    placeholder="How was your internship experience?"
-                    rows="2"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-slate-900 bg-slate-50 text-xs focus:border-purple-500 focus:ring-1 focus:ring-purple-500 outline-none transition-all resize-none"
-                  ></textarea>
-                </div>
-                <button type="submit" className="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  Send Email Copy
-                </button>
-              </form>
-            </div>
           </div>
           
         </div>
