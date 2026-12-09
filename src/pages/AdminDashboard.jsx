@@ -40,6 +40,7 @@ const AdminDashboard = () => {
   const [regFilterStatus, setRegFilterStatus] = useState('all'); // 'all', 'approved', 'completed', 'scheduled', 'pending'
   const [togglingCompletedId, setTogglingCompletedId] = useState(null);
   const [regFilterBatchDate, setRegFilterBatchDate] = useState('all'); // 'all' or specific start_date YYYY-MM-DD
+  const [regFilterEndDate, setRegFilterEndDate] = useState('all'); // 'all', 'today', 'tomorrow', 'this_week', 'ended'
   const [regFilterRegDate, setRegFilterRegDate] = useState('all'); // 'all' or specific registered date YYYY-MM-DD
   const [regFilterDomain, setRegFilterDomain] = useState('all');
   
@@ -964,6 +965,54 @@ const AdminDashboard = () => {
     const m = parts.find((p) => p.type === 'month')?.value;
     const d = parts.find((p) => p.type === 'day')?.value;
     return y && m && d ? `${y}-${m}-${d}` : new Date().toISOString().split('T')[0];
+  };
+
+  const addDaysYmd = (ymd, days) => {
+    if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return '';
+    const [y, m, d] = ymd.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    dt.setUTCDate(dt.getUTCDate() + days);
+    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+  };
+
+  const matchesEndDateFilter = (reg, filterVal) => {
+    if (!filterVal || filterVal === 'all') return true;
+    const endYmd = toYmdDateInput(reg?.end_date);
+    if (!endYmd || !/^\d{4}-\d{2}-\d{2}$/.test(endYmd)) return false;
+    const todayYmd = getTodayIstYmd();
+    if (filterVal === 'today') return endYmd === todayYmd;
+    if (filterVal === 'tomorrow') return endYmd === addDaysYmd(todayYmd, 1);
+    if (filterVal === 'this_week') {
+      const weekEndYmd = addDaysYmd(todayYmd, 6);
+      return endYmd >= todayYmd && endYmd <= weekEndYmd;
+    }
+    if (filterVal === 'ended') return endYmd < todayYmd;
+    return true;
+  };
+
+  const matchesRegistrationFilters = (reg) => {
+    if (regFilterStatus === 'approved' && (reg.status !== 'Approved' || isInternCompleted(reg))) return false;
+    if (regFilterStatus === 'completed' && !isInternCompleted(reg)) return false;
+    if (regFilterStatus === 'scheduled' && reg.cert_email_status !== 'scheduled') return false;
+    if (regFilterStatus === 'pending' && reg.status === 'Approved') return false;
+    if (regFilterDomain !== 'all' && reg.domain !== regFilterDomain) return false;
+    if (regFilterBatchDate === 'unset' && reg.start_date) return false;
+    if (regFilterBatchDate !== 'all' && regFilterBatchDate !== 'unset' && reg.start_date !== regFilterBatchDate) return false;
+    if (!matchesEndDateFilter(reg, regFilterEndDate)) return false;
+    if (regFilterRegDate !== 'all') {
+      const regDay = reg.created_at ? new Date(reg.created_at).toISOString().split('T')[0] : '';
+      if (regDay !== regFilterRegDate) return false;
+    }
+    if (regSearchTerm.trim()) {
+      const q = regSearchTerm.toLowerCase();
+      const nameMatch = (reg.full_name || '').toLowerCase().includes(q);
+      const collegeMatch = (reg.college || '').toLowerCase().includes(q);
+      const emailMatch = (reg.email || '').toLowerCase().includes(q);
+      const utrMatch = (reg.utr_number || '').toLowerCase().includes(q);
+      const idMatch = (reg.intern_number || '').toLowerCase().includes(q);
+      return nameMatch || collegeMatch || emailMatch || utrMatch || idMatch;
+    }
+    return true;
   };
 
   const hasEndDateReached = (reg) => {
@@ -2101,6 +2150,23 @@ const AdminDashboard = () => {
                         </select>
                       </div>
 
+                      {/* Ending Soon / End Date Filter */}
+                      <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl">
+                        <CalendarClock className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+                        <span className="text-[11px] font-bold text-slate-500 uppercase">Ends:</span>
+                        <select
+                          value={regFilterEndDate}
+                          onChange={(e) => setRegFilterEndDate(e.target.value)}
+                          className="text-xs font-bold bg-transparent text-slate-800 focus:outline-none cursor-pointer"
+                        >
+                          <option value="all">All End Dates ({registrations.length})</option>
+                          <option value="today">Ends Today ({registrations.filter(r => matchesEndDateFilter(r, 'today')).length})</option>
+                          <option value="tomorrow">Ends Tomorrow ({registrations.filter(r => matchesEndDateFilter(r, 'tomorrow')).length})</option>
+                          <option value="this_week">Ends This Week ({registrations.filter(r => matchesEndDateFilter(r, 'this_week')).length})</option>
+                          <option value="ended">Already Ended ({registrations.filter(r => matchesEndDateFilter(r, 'ended')).length})</option>
+                        </select>
+                      </div>
+
                       {/* Domain Filter */}
                       <select
                         value={regFilterDomain}
@@ -2146,31 +2212,7 @@ const AdminDashboard = () => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-xs">
-                        {registrations
-                          .filter(reg => {
-                            if (regFilterStatus === 'approved' && (reg.status !== 'Approved' || isInternCompleted(reg))) return false;
-                            if (regFilterStatus === 'completed' && !isInternCompleted(reg)) return false;
-                            if (regFilterStatus === 'scheduled' && reg.cert_email_status !== 'scheduled') return false;
-                            if (regFilterStatus === 'pending' && reg.status === 'Approved') return false;
-                            if (regFilterDomain !== 'all' && reg.domain !== regFilterDomain) return false;
-                            if (regFilterBatchDate === 'unset' && reg.start_date) return false;
-                            if (regFilterBatchDate !== 'all' && regFilterBatchDate !== 'unset' && reg.start_date !== regFilterBatchDate) return false;
-                            if (regFilterRegDate !== 'all') {
-                              const regDay = reg.created_at ? new Date(reg.created_at).toISOString().split('T')[0] : '';
-                              if (regDay !== regFilterRegDate) return false;
-                            }
-                            if (regSearchTerm.trim()) {
-                              const q = regSearchTerm.toLowerCase();
-                              const nameMatch = (reg.full_name || '').toLowerCase().includes(q);
-                              const collegeMatch = (reg.college || '').toLowerCase().includes(q);
-                              const emailMatch = (reg.email || '').toLowerCase().includes(q);
-                              const utrMatch = (reg.utr_number || '').toLowerCase().includes(q);
-                              const idMatch = (reg.intern_number || '').toLowerCase().includes(q);
-                              return nameMatch || collegeMatch || emailMatch || utrMatch || idMatch;
-                            }
-                            return true;
-                          })
-                          .length === 0 ? (
+                        {registrations.filter(matchesRegistrationFilters).length === 0 ? (
                           <tr>
                             <td colSpan="10" className="py-12 text-center text-slate-400 font-medium">
                               No registrations found matching criteria.
@@ -2178,29 +2220,7 @@ const AdminDashboard = () => {
                           </tr>
                         ) : (
                           registrations
-                            .filter(reg => {
-                              if (regFilterStatus === 'approved' && (reg.status !== 'Approved' || isInternCompleted(reg))) return false;
-                              if (regFilterStatus === 'completed' && !isInternCompleted(reg)) return false;
-                              if (regFilterStatus === 'scheduled' && reg.cert_email_status !== 'scheduled') return false;
-                              if (regFilterStatus === 'pending' && reg.status === 'Approved') return false;
-                              if (regFilterDomain !== 'all' && reg.domain !== regFilterDomain) return false;
-                              if (regFilterBatchDate === 'unset' && reg.start_date) return false;
-                              if (regFilterBatchDate !== 'all' && regFilterBatchDate !== 'unset' && reg.start_date !== regFilterBatchDate) return false;
-                              if (regFilterRegDate !== 'all') {
-                                const regDay = reg.created_at ? new Date(reg.created_at).toISOString().split('T')[0] : '';
-                                if (regDay !== regFilterRegDate) return false;
-                              }
-                              if (regSearchTerm.trim()) {
-                                const q = regSearchTerm.toLowerCase();
-                                const nameMatch = (reg.full_name || '').toLowerCase().includes(q);
-                                const collegeMatch = (reg.college || '').toLowerCase().includes(q);
-                                const emailMatch = (reg.email || '').toLowerCase().includes(q);
-                                const utrMatch = (reg.utr_number || '').toLowerCase().includes(q);
-                                const idMatch = (reg.intern_number || '').toLowerCase().includes(q);
-                                return nameMatch || collegeMatch || emailMatch || utrMatch || idMatch;
-                              }
-                              return true;
-                            })
+                            .filter(matchesRegistrationFilters)
                             .map(reg => (
                             <tr key={reg.id} className="hover:bg-slate-50/80 transition-colors">
                               {/* Date */}
