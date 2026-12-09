@@ -10,7 +10,10 @@ import {
   Percent,
   Power,
   RefreshCw,
-  AlertCircle
+  AlertCircle,
+  Edit3,
+  Calendar,
+  X
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { DEFAULT_PRICING_CONFIG, fetchLivePricingConfig } from '../utils/pricingUtils';
@@ -40,7 +43,8 @@ const AdminPricingCoupons = () => {
   const [offerBadgeText, setOfferBadgeText] = useState(DEFAULT_PRICING_CONFIG.offerBadgeText);
   const [coupons, setCoupons] = useState(DEFAULT_PRICING_CONFIG.coupons);
 
-  // New coupon form
+  // New / Edit coupon form
+  const [editingCouponCode, setEditingCouponCode] = useState(null);
   const [newCode, setNewCode] = useState('');
   const [newDiscountType, setNewDiscountType] = useState('flat'); // 'flat' | 'percent'
   const [newDiscountValue, setNewDiscountValue] = useState('100');
@@ -48,7 +52,67 @@ const AdminPricingCoupons = () => {
   const [newSendCredentials, setNewSendCredentials] = useState(true);
   const [newValidUntil, setNewValidUntil] = useState('');
   const [newMaxUses, setNewMaxUses] = useState('');
+  const [newStartDate, setNewStartDate] = useState('');
+  const [newEndDate, setNewEndDate] = useState('');
+  const [newScheduleDays, setNewScheduleDays] = useState('30');
+  const [newAutoSelectSchedule, setNewAutoSelectSchedule] = useState(true);
   const [newDescription, setNewDescription] = useState('');
+
+  const computeInclusiveEnd = (startYmd, daysNum) => {
+    if (!startYmd || !/^\d{4}-\d{2}-\d{2}$/.test(startYmd)) return '';
+    const n = parseInt(daysNum, 10);
+    if (!n || n <= 0) return '';
+    const [y, m, d] = startYmd.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    dt.setUTCDate(dt.getUTCDate() + n - 1);
+    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+  };
+
+  const computeInclusiveDays = (startYmd, endYmd) => {
+    if (!startYmd || !endYmd || !/^\d{4}-\d{2}-\d{2}$/.test(startYmd) || !/^\d{4}-\d{2}-\d{2}$/.test(endYmd)) return '';
+    const [y1, m1, d1] = startYmd.split('-').map(Number);
+    const [y2, m2, d2] = endYmd.split('-').map(Number);
+    const diff = Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000) + 1;
+    return diff > 0 ? String(diff) : '';
+  };
+
+  const resetCouponForm = () => {
+    setEditingCouponCode(null);
+    setNewCode('');
+    setNewDiscountType('flat');
+    setNewDiscountValue('100');
+    setNewDomain('All');
+    setNewSendCredentials(true);
+    setNewValidUntil('');
+    setNewMaxUses('');
+    setNewStartDate('');
+    setNewEndDate('');
+    setNewScheduleDays('30');
+    setNewAutoSelectSchedule(true);
+    setNewDescription('');
+  };
+
+  const handleStartEditCoupon = (coupon) => {
+    setEditingCouponCode(coupon.code);
+    setNewCode(coupon.code);
+    setNewDiscountType(coupon.discountType || 'flat');
+    setNewDiscountValue(String(coupon.discountValue || 100));
+    setNewDomain(coupon.domain || 'All');
+    setNewSendCredentials(coupon.sendCredentials !== false);
+    setNewValidUntil(coupon.validUntil || '');
+    setNewMaxUses(coupon.maxUses ? String(coupon.maxUses) : '');
+    setNewStartDate(coupon.internshipStartDate || '');
+    setNewEndDate(coupon.internshipEndDate || '');
+    const durMatch = String(coupon.internshipDuration || '').match(/(\d+)/);
+    setNewScheduleDays(
+      durMatch?.[1] ||
+      computeInclusiveDays(coupon.internshipStartDate, coupon.internshipEndDate) ||
+      '30'
+    );
+    setNewAutoSelectSchedule(coupon.autoSelectSchedule !== false);
+    setNewDescription(coupon.description || '');
+    setStatusBanner(null);
+  };
 
   const loadConfig = async () => {
     setLoading(true);
@@ -139,27 +203,40 @@ const AdminPricingCoupons = () => {
       setStatusBanner({ type: 'error', text: 'Percentage discount cannot exceed 100%.' });
       return;
     }
-    if (coupons.some((c) => c.code.toUpperCase() === cleanedCode)) {
+    if (!editingCouponCode && coupons.some((c) => c.code.toUpperCase() === cleanedCode)) {
       setStatusBanner({ type: 'error', text: `Coupon code "${cleanedCode}" already exists.` });
       return;
     }
 
-    const updatedCoupons = [
-      {
-        code: cleanedCode,
-        discountType: newDiscountType,
-        discountValue: numericVal,
-        domain: newDomain || 'All',
-        sendCredentials: Boolean(newSendCredentials),
-        validUntil: newValidUntil.trim() || null,
-        maxUses: newMaxUses.trim() ? Math.max(1, Math.round(Number(newMaxUses) || 0)) : null,
-        active: true,
-        description:
-          newDescription.trim() ||
-          (newDiscountType === 'percent' ? `${numericVal}% Off Internship Fee` : `Flat ₹${numericVal} Off`)
-      },
-      ...coupons
-    ];
+    if ((newStartDate && !newEndDate) || (!newStartDate && newEndDate)) {
+      setStatusBanner({ type: 'error', text: 'Please provide both Internship Start Date and End Date, or leave both blank.' });
+      return;
+    }
+
+    const inclusiveDays = newStartDate && newEndDate ? computeInclusiveDays(newStartDate, newEndDate) : '';
+    const couponEntry = {
+      code: cleanedCode,
+      discountType: newDiscountType,
+      discountValue: numericVal,
+      domain: newDomain || 'All',
+      sendCredentials: Boolean(newSendCredentials),
+      validUntil: newValidUntil.trim() || null,
+      maxUses: newMaxUses.trim() ? Math.max(1, Math.round(Number(newMaxUses) || 0)) : null,
+      internshipStartDate: newStartDate.trim() || null,
+      internshipEndDate: newEndDate.trim() || null,
+      internshipDuration: inclusiveDays ? `${inclusiveDays} Days` : null,
+      autoSelectSchedule: Boolean(newStartDate && newEndDate && newAutoSelectSchedule),
+      active: editingCouponCode
+        ? (coupons.find((c) => c.code === editingCouponCode)?.active !== false)
+        : true,
+      description:
+        newDescription.trim() ||
+        (newDiscountType === 'percent' ? `${numericVal}% Off Internship Fee` : `Flat ₹${numericVal} Off`)
+    };
+
+    const updatedCoupons = editingCouponCode
+      ? coupons.map((c) => (c.code === editingCouponCode ? { ...c, ...couponEntry } : c))
+      : [couponEntry, ...coupons];
 
     await persistConfig(
       {
@@ -169,16 +246,12 @@ const AdminPricingCoupons = () => {
         offerBadgeText,
         coupons: updatedCoupons
       },
-      `Coupon "${cleanedCode}" created & activated!`
+      editingCouponCode
+        ? `Coupon "${cleanedCode}" updated!`
+        : `Coupon "${cleanedCode}" created & activated!`
     );
 
-    setNewCode('');
-    setNewDiscountValue('100');
-    setNewDomain('All');
-    setNewSendCredentials(true);
-    setNewValidUntil('');
-    setNewMaxUses('');
-    setNewDescription('');
+    resetCouponForm();
   };
 
   const handleToggleCouponCredentials = async (code) => {
@@ -388,8 +461,20 @@ const AdminPricingCoupons = () => {
           </p>
         </div>
 
-        {/* Add Coupon Form */}
+        {/* Add / Edit Coupon Form */}
         <form onSubmit={handleAddCoupon} className="bg-slate-50 p-5 rounded-2xl border border-slate-200/70 space-y-4">
+          {editingCouponCode && (
+            <div className="flex items-center justify-between gap-2 bg-purple-100/80 border border-purple-200 px-3.5 py-2 rounded-xl text-xs font-extrabold text-purple-900">
+              <span>Editing Coupon: <span className="font-mono">{editingCouponCode}</span></span>
+              <button
+                type="button"
+                onClick={resetCouponForm}
+                className="inline-flex items-center gap-1 text-purple-700 hover:text-purple-950 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" /> Cancel Edit
+              </button>
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
             <div>
               <label className="block text-[11px] font-extrabold text-slate-700 uppercase mb-1">
@@ -398,10 +483,11 @@ const AdminPricingCoupons = () => {
               <input
                 type="text"
                 required
+                disabled={Boolean(editingCouponCode)}
                 value={newCode}
                 onChange={(e) => setNewCode(e.target.value.toUpperCase())}
                 placeholder="e.g. DAKH50"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white font-mono font-bold text-sm text-slate-900 uppercase focus:border-purple-500 outline-none"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white font-mono font-bold text-sm text-slate-900 uppercase focus:border-purple-500 outline-none disabled:bg-slate-100 disabled:text-slate-500"
               />
             </div>
 
@@ -505,13 +591,117 @@ const AdminPricingCoupons = () => {
             </div>
           </div>
 
-          <div className="flex justify-end">
+          {/* Optional Coupon Internship Dates (Admin Choose + Auto-Select) */}
+          <div className="p-4 rounded-xl bg-white border border-purple-200/80 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-black uppercase tracking-wider text-purple-900 flex items-center gap-1.5">
+                <Calendar className="w-3.5 h-3.5 text-purple-600" />
+                Coupon Internship Start &amp; End Date (Optional)
+              </span>
+              {newStartDate && newEndDate && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewStartDate('');
+                    setNewEndDate('');
+                  }}
+                  className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+                >
+                  Clear Dates
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-[10px] font-extrabold text-slate-600 uppercase mb-1">
+                  Start Date
+                </label>
+                <input
+                  type="date"
+                  value={newStartDate}
+                  onChange={(e) => {
+                    const st = e.target.value;
+                    setNewStartDate(st);
+                    if (st && newScheduleDays) {
+                      const autoEnd = computeInclusiveEnd(st, newScheduleDays);
+                      if (autoEnd) setNewEndDate(autoEnd);
+                    }
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 font-bold text-xs text-slate-900 focus:border-purple-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-extrabold text-slate-600 uppercase mb-1">
+                  Duration (Days)
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  max="365"
+                  value={newScheduleDays}
+                  onChange={(e) => {
+                    const days = e.target.value;
+                    setNewScheduleDays(days);
+                    if (newStartDate && days) {
+                      const autoEnd = computeInclusiveEnd(newStartDate, days);
+                      if (autoEnd) setNewEndDate(autoEnd);
+                    }
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 font-bold text-xs text-slate-900 focus:border-purple-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-extrabold text-slate-600 uppercase mb-1">
+                  End Date
+                </label>
+                <input
+                  type="date"
+                  value={newEndDate}
+                  onChange={(e) => {
+                    const ed = e.target.value;
+                    setNewEndDate(ed);
+                    const days = computeInclusiveDays(newStartDate, ed);
+                    if (days) setNewScheduleDays(days);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 font-bold text-xs text-slate-900 focus:border-purple-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-extrabold text-slate-600 uppercase mb-1">
+                  Schedule Behavior
+                </label>
+                <select
+                  value={newAutoSelectSchedule ? 'auto' : 'prefill'}
+                  onChange={(e) => setNewAutoSelectSchedule(e.target.value === 'auto')}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 font-bold text-xs text-slate-900 focus:border-purple-500 outline-none"
+                >
+                  <option value="auto">Auto-Choose &amp; Lock Dates</option>
+                  <option value="prefill">Pre-fill (Student Can Edit)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2">
+            {editingCouponCode && (
+              <button
+                type="button"
+                onClick={resetCouponForm}
+                className="px-4 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+            )}
             <button
               type="submit"
               disabled={saving}
               className="px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm disabled:opacity-50 cursor-pointer"
             >
-              <Plus className="w-4 h-4" /> Add Coupon Code
+              {editingCouponCode ? <Save className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+              {editingCouponCode ? 'Save Coupon Changes' : 'Add Coupon Code'}
             </button>
           </div>
         </form>
@@ -527,6 +717,7 @@ const AdminPricingCoupons = () => {
                 <th className="py-3.5 px-4">Final Online Price</th>
                 <th className="py-3.5 px-4">Validity</th>
                 <th className="py-3.5 px-4">Usage Limit</th>
+                <th className="py-3.5 px-4">Internship Dates</th>
                 <th className="py-3.5 px-4">Portal Credentials</th>
                 <th className="py-3.5 px-4">Note</th>
                 <th className="py-3.5 px-4">Status</th>
@@ -536,7 +727,7 @@ const AdminPricingCoupons = () => {
             <tbody className="divide-y divide-slate-100 text-sm">
               {coupons.length === 0 ? (
                 <tr>
-                  <td colSpan="10" className="py-10 text-center text-slate-400 font-semibold">
+                  <td colSpan="11" className="py-10 text-center text-slate-400 font-semibold">
                     No coupon codes configured yet. Add one above!
                   </td>
                 </tr>
@@ -593,6 +784,20 @@ const AdminPricingCoupons = () => {
                           {maxUses > 0 ? `${usedCount} / ${maxUses} used` : `${usedCount} / Unlimited`}
                         </span>
                       </td>
+                      <td className="py-3.5 px-4 text-[11px] font-bold whitespace-nowrap">
+                        {coupon.internshipStartDate && coupon.internshipEndDate ? (
+                          <div className="space-y-0.5">
+                            <span className="text-slate-800 block">
+                              {coupon.internshipStartDate} → {coupon.internshipEndDate}
+                            </span>
+                            <span className="inline-block px-2 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 text-[10px]">
+                              {coupon.internshipDuration || ''} • {coupon.autoSelectSchedule ? 'Auto-Locked' : 'Pre-filled'}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">Student Choice</span>
+                        )}
+                      </td>
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         <button
                           type="button"
@@ -624,6 +829,16 @@ const AdminPricingCoupons = () => {
                       </td>
                       <td className="py-3.5 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleStartEditCoupon(coupon)}
+                            disabled={saving}
+                            className="px-3 py-1.5 rounded-lg text-xs font-bold border bg-purple-50 hover:bg-purple-100 text-purple-700 border-purple-200 transition-colors cursor-pointer flex items-center gap-1"
+                            title="Edit Coupon Details & Schedule"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            Edit
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleToggleCoupon(coupon.code)}

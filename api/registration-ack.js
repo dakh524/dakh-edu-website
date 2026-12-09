@@ -109,6 +109,11 @@ export default async function handler(req, res) {
         ? `${basePlanName} [Coupon: ${priceEval.appliedCoupon}]`
         : basePlanName;
 
+      const lockedSched = priceEval.autoSchedule?.lockSchedule ? priceEval.autoSchedule : null;
+      const finalDuration = lockedSched?.duration || internshipDuration;
+      const finalStart = lockedSched?.startDate || startDate;
+      const finalEnd = lockedSched?.endDate || endDate;
+
       const insertPayload = {
         ...(regUuid ? { id: regUuid } : {}),
         full_name: String(fullName).trim(),
@@ -123,9 +128,9 @@ export default async function handler(req, res) {
         referral_code: referralCode ? String(referralCode).trim() : null,
         utr_number: resolvedUtr,
         payment_completed: Boolean(isFreeZero || paymentCompleted),
-        ...(internshipDuration ? { internship_duration: String(internshipDuration).trim() } : {}),
-        ...(startDate ? { start_date: String(startDate).trim() } : {}),
-        ...(endDate ? { end_date: String(endDate).trim() } : {}),
+        ...(finalDuration ? { internship_duration: String(finalDuration).trim() } : {}),
+        ...(finalStart ? { start_date: String(finalStart).trim() } : {}),
+        ...(finalEnd ? { end_date: String(finalEnd).trim() } : {}),
         ...(isCustomSchedule ? { is_custom_schedule: true } : {})
       };
 

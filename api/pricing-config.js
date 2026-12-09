@@ -68,6 +68,14 @@ function sanitizeConfig(raw) {
         item.maxUses !== null && item.maxUses !== undefined && String(item.maxUses).trim() !== '' && Number(item.maxUses) > 0
           ? Math.round(Number(item.maxUses))
           : null,
+      internshipStartDate: /^\d{4}-\d{2}-\d{2}$/.test(String(item.internshipStartDate || '').trim())
+        ? String(item.internshipStartDate).trim()
+        : null,
+      internshipEndDate: /^\d{4}-\d{2}-\d{2}$/.test(String(item.internshipEndDate || '').trim())
+        ? String(item.internshipEndDate).trim()
+        : null,
+      internshipDuration: String(item.internshipDuration || '').trim().slice(0, 32) || null,
+      autoSelectSchedule: Boolean(item.autoSelectSchedule),
       active: item.active !== false,
       description: String(item.description || '').trim().slice(0, 100)
     });

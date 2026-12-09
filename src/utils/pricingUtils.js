@@ -163,12 +163,23 @@ export function applyCouponCode(basePrice, rawCode, coupons = [], selectedDomain
   discountAmount = Math.min(safeBase, discountAmount);
   const finalPrice = Math.max(0, safeBase - discountAmount);
 
+  const autoSchedule =
+    matched.internshipStartDate && matched.internshipEndDate
+      ? {
+          startDate: matched.internshipStartDate,
+          endDate: matched.internshipEndDate,
+          duration: matched.internshipDuration || null,
+          lockSchedule: Boolean(matched.autoSelectSchedule)
+        }
+      : null;
+
   return {
     valid: true,
     coupon: matched,
     discountAmount,
     finalPrice,
     lockedDomain,
+    autoSchedule,
     sendCredentials: matched.sendCredentials !== false,
     message:
       matched.discountType === 'percent'

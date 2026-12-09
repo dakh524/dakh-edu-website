@@ -269,6 +269,9 @@ const ApplyInternship = () => {
   const isCouponApplied = couponResult.valid;
   const lockedCouponDomain = isCouponApplied ? (couponResult.lockedDomain || null) : null;
   const effectiveDomain = lockedCouponDomain || formData.domain;
+  const lockedCouponSchedule = isCouponApplied && couponResult.autoSchedule?.lockSchedule
+    ? couponResult.autoSchedule
+    : null;
   const finalPrice = isCouponApplied ? couponResult.finalPrice : basePrice;
   const isFreeRegistration = finalPrice === 0;
 
@@ -288,6 +291,11 @@ const ApplyInternship = () => {
       setCouponError('');
       if (check.lockedDomain) {
         setFormData((prev) => ({ ...prev, domain: check.lockedDomain }));
+      }
+      if (check.autoSchedule?.startDate && check.autoSchedule?.endDate) {
+        setScheduleMode('dates');
+        setStartDateInput(check.autoSchedule.startDate);
+        setEndDateInput(check.autoSchedule.endDate);
       }
       if (check.finalPrice === 0) {
         setFormData((prev) => ({
@@ -873,10 +881,15 @@ const ApplyInternship = () => {
                         <h4 className="font-black text-gray-900 text-sm flex items-center gap-2">
                           <Calendar className="w-4 h-4 text-purple-600" /> Choose Internship Schedule
                         </h4>
-                        <p className="text-xs text-gray-500 font-medium">Select a duration or pick exact custom calendar dates</p>
+                        <p className="text-xs text-gray-500 font-medium">
+                          {lockedCouponSchedule
+                            ? `Automatically selected & locked by coupon ${couponResult.coupon.code}`
+                            : 'Select a duration or pick exact custom calendar dates'}
+                        </p>
                       </div>
 
                       {/* Scheduling Mode Switcher */}
+                      {!lockedCouponSchedule && (
                       <div className="inline-flex p-1 bg-white border border-purple-200 rounded-xl shadow-xs">
                         <button
                           type="button"
@@ -897,10 +910,15 @@ const ApplyInternship = () => {
                           Choose Exact Dates
                         </button>
                       </div>
+                      )}
                     </div>
 
-                    {/* Mode A: Duration Preset / Custom Days */}
-                    {scheduleMode === 'duration' ? (
+                    {/* Mode A: Duration Preset / Custom Days OR Locked Coupon Schedule */}
+                    {lockedCouponSchedule ? (
+                      <div className="bg-white p-3.5 rounded-xl border border-purple-200 text-xs font-bold text-purple-900">
+                        Fixed Batch Schedule for Coupon <span className="font-mono font-black">{couponResult.coupon.code}</span>: {computedSchedule.startDateFormatted} → {computedSchedule.endDateFormatted} ({computedSchedule.durationLabel})
+                      </div>
+                    ) : scheduleMode === 'duration' ? (
                       <div className="space-y-3">
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                           {[
