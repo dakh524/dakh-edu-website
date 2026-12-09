@@ -1092,6 +1092,22 @@ const StudentDashboard = () => {
                 <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-slate-500 transition-colors" />
               </button>
 
+              <a
+                href="https://docs.google.com/forms/d/e/1FAIpQLScL2eZM6LXtJ1H8kiql2iZeh7RB18radFzSRy7DAvCJi6uubA/viewform"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full text-left flex items-center gap-3 p-3 rounded-xl hover:bg-purple-50/70 border border-purple-200/70 transition-all group"
+              >
+                <div className="w-9 h-9 rounded-lg bg-purple-50 flex items-center justify-center text-purple-600 group-hover:bg-purple-100 group-hover:scale-105 transition-all shadow-sm">
+                  <FileText className="w-4 h-4" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-[13px] font-bold text-[#111827] truncate">Final Project Submission Form</p>
+                  <p className="text-[11px] text-purple-600 font-medium">Official 2026 Google Form</p>
+                </div>
+                <ExternalLink className="w-4 h-4 text-purple-400 group-hover:text-purple-600 transition-colors shrink-0" />
+              </a>
+
               <a href="tel:+918667399640" className="flex items-center gap-3 p-3 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-100 transition-all group">
                 <div className="w-9 h-9 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-600 group-hover:bg-emerald-100 group-hover:scale-105 transition-all shadow-sm">
                   <HelpCircle className="w-4 h-4" />
@@ -1172,48 +1188,65 @@ const StudentDashboard = () => {
           {/* Project Submission Widget */}
           <div className="bg-white rounded-[1.5rem] p-6 border border-slate-200 shadow-sm relative overflow-hidden">
             <div className="absolute top-0 right-0 w-32 h-32 bg-purple-50 rounded-full blur-3xl -mr-10 -mt-10 opacity-60"></div>
-            <h3 className="text-[15px] font-black text-[#111827] mb-5 flex items-center gap-2 relative z-10">
+            <h3 className="text-[15px] font-black text-[#111827] mb-2 flex items-center gap-2 relative z-10">
               <Code2 className="w-4 h-4 text-purple-500" />
               Final Submission
             </h3>
-            <form onSubmit={handleFinalSubmit} className="space-y-4 relative z-10">
-              <div>
-                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Project Link (Live)</label>
-                <input 
-                  type="url" 
-                  required
-                  value={projectLink}
-                  onChange={(e) => setProjectLink(e.target.value)}
-                  placeholder="https://your-project.vercel.app"
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-slate-900 bg-slate-50 text-xs focus:border-purple-500 focus:ring-1 focus:ring-purple-500 outline-none transition-all"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">GitHub Repository</label>
-                <input 
-                  type="url" 
-                  required
-                  value={githubRepo}
-                  onChange={(e) => setGithubRepo(e.target.value)}
-                  placeholder="https://github.com/username/repo"
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-slate-900 bg-slate-50 text-xs focus:border-purple-500 focus:ring-1 focus:ring-purple-500 outline-none transition-all"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Feedback / Experience</label>
-                <textarea 
-                  value={feedback}
-                  onChange={(e) => setFeedback(e.target.value)}
-                  placeholder="How was your internship experience?"
-                  rows="3"
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-slate-900 bg-slate-50 text-xs focus:border-purple-500 focus:ring-1 focus:ring-purple-500 outline-none transition-all resize-none"
-                ></textarea>
-              </div>
-              <button type="submit" className="w-full py-2.5 bg-purple-600 hover:bg-purple-700 text-white font-bold text-sm rounded-xl transition-all shadow-sm flex items-center justify-center gap-2">
-                <CheckCircle2 className="w-4 h-4" />
-                Submit Project
-              </button>
-            </form>
+            <p className="text-xs text-slate-500 mb-4 leading-relaxed relative z-10">
+              Completed your capstone project? Submit your live demo, GitHub repository, and project details through our official submission form.
+            </p>
+            <a
+              href="https://docs.google.com/forms/d/e/1FAIpQLScL2eZM6LXtJ1H8kiql2iZeh7RB18radFzSRy7DAvCJi6uubA/viewform"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full py-3 px-4 bg-gradient-to-r from-[#620866] to-purple-600 hover:from-[#4f0653] hover:to-purple-700 text-white font-bold text-xs rounded-xl transition-all shadow-md flex items-center justify-center gap-2 mb-4 relative z-10"
+            >
+              <ExternalLink className="w-4 h-4" />
+              Open Project Submission Form 2026
+            </a>
+            <div className="relative z-10 pt-3 border-t border-slate-100">
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-3">
+                Or Send Backup Copy via Email
+              </p>
+              <form onSubmit={handleFinalSubmit} className="space-y-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Project Link (Live)</label>
+                  <input 
+                    type="url" 
+                    required
+                    value={projectLink}
+                    onChange={(e) => setProjectLink(e.target.value)}
+                    placeholder="https://your-project.vercel.app"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-slate-900 bg-slate-50 text-xs focus:border-purple-500 focus:ring-1 focus:ring-purple-500 outline-none transition-all"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">GitHub Repository</label>
+                  <input 
+                    type="url" 
+                    required
+                    value={githubRepo}
+                    onChange={(e) => setGithubRepo(e.target.value)}
+                    placeholder="https://github.com/username/repo"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-slate-900 bg-slate-50 text-xs focus:border-purple-500 focus:ring-1 focus:ring-purple-500 outline-none transition-all"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Feedback / Experience</label>
+                  <textarea 
+                    value={feedback}
+                    onChange={(e) => setFeedback(e.target.value)}
+                    placeholder="How was your internship experience?"
+                    rows="2"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-slate-900 bg-slate-50 text-xs focus:border-purple-500 focus:ring-1 focus:ring-purple-500 outline-none transition-all resize-none"
+                  ></textarea>
+                </div>
+                <button type="submit" className="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Send Email Copy
+                </button>
+              </form>
+            </div>
           </div>
           
         </div>
