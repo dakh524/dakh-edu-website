@@ -165,6 +165,8 @@ export default async function handler(req, res) {
             ...evalResult,
             approvedSubmissionsCount,
             completedModulesCount,
+            studentStatus: student?.status || 'Active',
+            isInternCompleted: student?.status === 'Completed' || reg.cert_email_status === 'sent',
             studentProgress: student?.progress_percentage || 0,
             studentProjectTitle:
               student?.selected_project ||
@@ -259,9 +261,10 @@ export default async function handler(req, res) {
     }
 
     // =========================================================================
-    // POST: Live Preview / Custom Download / Issue or Upgrade Certificate
+    // POST: Mark Completed | Cancel Schedule | Preview | Download | Schedule | Issue
     // =========================================================================
     const {
+      action = 'issue',
       registrationId,
       certificateType: rawCertType = CERTIFICATE_TYPES.COMPLETION,
       fullName,
@@ -278,6 +281,7 @@ export default async function handler(req, res) {
       issueDate,
       preview = false,
       downloadOnly = false,
+      scheduleForCompletionDate = false,
       forceDespiteWarnings = false
     } = req.body || {};
 
@@ -285,8 +289,6 @@ export default async function handler(req, res) {
       res.setHeader('Content-Type', 'application/json');
       return res.status(400).json({ success: false, error: 'Missing registrationId' });
     }
-
-    const requestedType = normalizeCertificateType(rawCertType);
 
     const { data: reg, error: regErr } = await supabaseAdmin
       .from('registrations')
@@ -306,6 +308,115 @@ export default async function handler(req, res) {
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
+
+    // -------------------------------------------------------------------------
+    // Action 1: Admin Mark Intern Completed / Unmark Completed
+    // -------------------------------------------------------------------------
+    if (action === 'mark_completed' || action === 'unmark_completed') {
+      res.setHeader('Content-Type', 'application/json');
+      if (reg.status !== 'Approved') {
+        return res.status(400).json({
+          success: false,
+          error: 'Only Approved registrations can be marked as Completed.'
+        });
+      }
+
+      const nextStatus = action === 'mark_completed' ? 'Completed' : 'Active';
+
+      if (student?.id) {
+        const updateFields = { status: nextStatus };
+        if (projectTitle && String(projectTitle).trim()) {
+          updateFields.selected_project = String(projectTitle).trim();
+        }
+        const { error: stuErr } = await supabaseAdmin
+          .from('students')
+          .update(updateFields)
+          .eq('id', student.id);
+        if (stuErr) {
+          return res.status(500).json({ success: false, error: stuErr.message });
+        }
+      } else {
+        // Check if student exists by email/intern_number before inserting
+        let matchedStudent = null;
+        if (reg.email) {
+          const { data: byEmail } = await supabaseAdmin
+            .from('students')
+            .select('id')
+            .ilike('email', reg.email.trim())
+            .limit(1)
+            .maybeSingle();
+          if (byEmail) matchedStudent = byEmail;
+        }
+
+        if (matchedStudent?.id) {
+          const { error: stuErr } = await supabaseAdmin
+            .from('students')
+            .update({
+              registration_id: reg.id,
+              status: nextStatus,
+              ...(projectTitle && String(projectTitle).trim() ? { selected_project: String(projectTitle).trim() } : {})
+            })
+            .eq('id', matchedStudent.id);
+          if (stuErr) {
+            return res.status(500).json({ success: false, error: stuErr.message });
+          }
+        } else if (action === 'mark_completed') {
+          const { error: insErr } = await supabaseAdmin.from('students').insert([{
+            registration_id: reg.id,
+            full_name: reg.full_name || 'Student',
+            email: reg.email,
+            intern_number: reg.intern_number || null,
+            domain: reg.domain || 'Internship',
+            duration: reg.internship_duration || '30 Days',
+            start_date: reg.start_date || null,
+            end_date: reg.end_date || null,
+            selected_project: projectTitle && String(projectTitle).trim() ? String(projectTitle).trim() : null,
+            status: 'Completed'
+          }]);
+          if (insErr) {
+            return res.status(500).json({ success: false, error: insErr.message });
+          }
+        }
+      }
+
+      return res.status(200).json({
+        success: true,
+        completed: nextStatus === 'Completed',
+        studentStatus: nextStatus,
+        message:
+          nextStatus === 'Completed'
+            ? `${reg.full_name} has been marked as Completed.`
+            : `${reg.full_name} has been moved back to Active.`
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // Action 2: Cancel a Scheduled-for-Completion-Date Certificate
+    // -------------------------------------------------------------------------
+    if (action === 'cancel_scheduled_certificate') {
+      res.setHeader('Content-Type', 'application/json');
+      await supabaseAdmin
+        .from('email_outbox')
+        .delete()
+        .eq('registration_id', reg.id)
+        .eq('event_type', 'CERTIFICATE_DISPATCH')
+        .eq('status', 'scheduled');
+
+      if (reg.cert_email_status === 'scheduled') {
+        await supabaseAdmin
+          .from('registrations')
+          .update({ cert_email_status: 'pending' })
+          .eq('id', reg.id);
+      }
+
+      return res.status(200).json({
+        success: true,
+        cancelled: true,
+        message: 'Scheduled certificate delivery has been cancelled.'
+      });
+    }
+
+    const requestedType = normalizeCertificateType(rawCertType);
 
     const { approvedSubmissionsCount, completedModulesCount, existingCertOutbox } =
       await loadInternEvidence(reg.id, student);
@@ -329,10 +440,11 @@ export default async function handler(req, res) {
       existingCertOutbox?.payload?.projectTitle ??
       ''
     ).trim();
-    const effectiveIssueDate = issueDate || reg.cert_email_sent_at || new Date();
 
-    // STRICT BACKEND ELIGIBILITY ENFORCEMENT (Blocks generation before internship end date,
-    // enforces project approval for Completion, and enforces training verification for Participation!)
+    // Allow scheduling before end date ONLY for explicit `scheduleForCompletionDate: true` or Admin-only `preview: true`
+    const allowEarlyScheduleCheck = Boolean(scheduleForCompletionDate) || (Boolean(preview) && !downloadOnly);
+
+    // STRICT BACKEND ELIGIBILITY ENFORCEMENT
     const dualEligibility = evaluateDualCertificateEligibility({
       registration: { ...reg, intern_number: effectiveInternNumber, end_date: effectiveEndDate },
       student,
@@ -343,7 +455,8 @@ export default async function handler(req, res) {
       projectApproved: Boolean(projectApproved),
       projectTitle: effectiveProjectTitle,
       trainingVerified: Boolean(trainingVerified),
-      overrideEndDate: effectiveEndDate
+      overrideEndDate: effectiveEndDate,
+      allowScheduleBeforeEndDate: allowEarlyScheduleCheck
     });
 
     if (!dualEligibility.eligible) {
@@ -355,6 +468,11 @@ export default async function handler(req, res) {
         eligibility: dualEligibility
       });
     }
+
+    // When scheduling for the completion date, default Issue Date to the intern's completion/end date
+    const effectiveIssueDate = dualEligibility.shouldSchedule
+      ? (issueDate && String(issueDate).trim() >= (dualEligibility.endDateYmd || '') ? issueDate : (dualEligibility.endDateYmd || effectiveEndDate || new Date()))
+      : (issueDate || reg.cert_email_sent_at || new Date());
 
     // Generate the exact 2-page PDF with Admin's edited fields, selected template, & Issue Date
     const generated = await generateCertificatePdf({
@@ -418,6 +536,8 @@ export default async function handler(req, res) {
         }
       : (existingCertOutbox?.payload?.previousSuperseded || null);
 
+    const isSchedulingEarly = Boolean(dualEligibility.shouldSchedule);
+
     // Persist edited details back to existing registrations & students columns (no schema changes!)
     await supabaseAdmin
       .from('registrations')
@@ -429,7 +549,8 @@ export default async function handler(req, res) {
         internship_duration: effectiveDuration,
         start_date: effectiveStartDate,
         end_date: effectiveEndDate,
-        cert_email_sent_at: issueIso
+        cert_email_sent_at: issueIso,
+        ...(isSchedulingEarly ? { cert_email_status: 'scheduled' } : {})
       })
       .eq('id', reg.id);
 
@@ -450,9 +571,23 @@ export default async function handler(req, res) {
         .from('students')
         .update(studentUpdate)
         .eq('id', student.id);
+    } else if (requestedType === CERTIFICATE_TYPES.COMPLETION) {
+      // Ensure completed student status is recorded even if student row wasn't created yet
+      await supabaseAdmin.from('students').insert([{
+        registration_id: reg.id,
+        full_name: effectiveFullName || 'Student',
+        email: reg.email,
+        intern_number: effectiveInternNumber || null,
+        domain: effectiveDomain || 'Internship',
+        duration: effectiveDuration,
+        start_date: effectiveStartDate,
+        end_date: effectiveEndDate,
+        selected_project: effectiveProjectTitle,
+        status: 'Completed'
+      }]).catch(() => {});
     }
 
-    // Replace active CERTIFICATE_DISPATCH outbox record cleanly (marks previous participation cert as superseded when upgraded)
+    // Replace active CERTIFICATE_DISPATCH outbox record cleanly
     await supabaseAdmin
       .from('email_outbox')
       .delete()
@@ -477,7 +612,14 @@ export default async function handler(req, res) {
       upgradedFromParticipation: isUpgrade || Boolean(previousSuperseded),
       previousSuperseded,
       issueDate: issueIso,
-      certificateLink: generated.verificationUrl
+      certificateLink: generated.verificationUrl,
+      ...(isSchedulingEarly
+        ? {
+            scheduledForYmd: dualEligibility.endDateYmd,
+            scheduledBy: user.email,
+            scheduledAt: new Date().toISOString()
+          }
+        : {})
     };
 
     const { data: newJob, error: insertErr } = await supabaseAdmin
@@ -486,7 +628,7 @@ export default async function handler(req, res) {
         registration_id: reg.id,
         event_type: 'CERTIFICATE_DISPATCH',
         payload,
-        status: 'pending'
+        status: isSchedulingEarly ? 'scheduled' : 'pending'
       })
       .select('id')
       .single();
@@ -495,10 +637,30 @@ export default async function handler(req, res) {
       return res.status(500).json({ success: false, error: insertErr.message });
     }
 
+    // If scheduled for the intern's completion date, DO NOT dispatch early — Vercel daily cron
+    // (/api/process-email-outbox) will automatically generate & email it on the completion date!
+    if (isSchedulingEarly) {
+      return res.status(200).json({
+        success: true,
+        scheduled: true,
+        scheduledForYmd: dualEligibility.endDateYmd,
+        jobId: newJob?.id,
+        certificateId: generated.certificateId,
+        certificateType: requestedType,
+        certificationLabel: getCertificationLabel(requestedType),
+        internId: effectiveInternNumber,
+        issueDate: generated.issueDate,
+        projectTitle: requestedType === CERTIFICATE_TYPES.COMPLETION ? effectiveProjectTitle : null,
+        warnings: generated.warnings,
+        message: `Project approved! Official certificate is scheduled to be shared automatically on ${dualEligibility.endDateYmd}.`
+      });
+    }
+
     const dispatchResults = await processOutboxJobsInternal(5);
 
     return res.status(200).json({
       success: true,
+      scheduled: false,
       jobId: newJob?.id,
       certificateId: generated.certificateId,
       certificateType: requestedType,

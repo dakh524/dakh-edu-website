@@ -8,21 +8,25 @@ import {
 } from './emailTemplates.js';
 import { generateOfferLetterPdf } from './pdfGenerator.js';
 import { generateCertificatePdf } from './certificatePdfGenerator.js';
+import { toKolkataYMD } from './certificateUtils.js';
 
 /**
  * Direct Internal Dispatcher
- * Directly queries pending/failed jobs in email_outbox and dispatches them through Resend,
- * bypassing any HTTP self-fetch or missing secret key blocks.
+ * Directly queries pending/failed jobs AND due scheduled jobs (todayIST >= scheduledForYmd)
+ * in email_outbox and dispatches them through Resend.
  */
 export async function processOutboxJobsInternal(limit = 10) {
   const results = {
     processed: 0,
     succeeded: 0,
     failed: 0,
+    skippedScheduled: 0,
     errors: []
   };
 
-  const { data: jobs, error: fetchErr } = await supabaseAdmin
+  const todayYmd = toKolkataYMD(new Date());
+
+  const { data: immediateJobs, error: fetchErr } = await supabaseAdmin
     .from('email_outbox')
     .select('*')
     .in('status', ['pending', 'failed'])
@@ -35,13 +39,51 @@ export async function processOutboxJobsInternal(limit = 10) {
     throw fetchErr;
   }
 
-  if (!jobs || jobs.length === 0) {
+  // Separately query scheduled jobs so future-dated certificates never starve immediate pending emails
+  let dueScheduledJobs = [];
+  try {
+    const { data: scheduledJobs } = await supabaseAdmin
+      .from('email_outbox')
+      .select('*')
+      .eq('status', 'scheduled')
+      .lt('attempts', 5)
+      .order('created_at', { ascending: true })
+      .limit(50);
+
+    if (scheduledJobs && scheduledJobs.length > 0) {
+      for (const sJob of scheduledJobs) {
+        const scheduledYmd = sJob?.payload?.scheduledForYmd || toKolkataYMD(sJob?.payload?.endDate);
+        if (!scheduledYmd || todayYmd >= scheduledYmd) {
+          dueScheduledJobs.push(sJob);
+        } else {
+          results.skippedScheduled++;
+        }
+      }
+    }
+  } catch (schedErr) {
+    console.warn('[Email Dispatch] Scheduled job lookup warning:', schedErr.message);
+  }
+
+  const jobs = [...(immediateJobs || []), ...dueScheduledJobs];
+
+  if (jobs.length === 0) {
     return results;
   }
 
   for (const job of jobs) {
-    results.processed++;
     const payload = job.payload || {};
+
+    // Safety guard: NEVER dispatch a scheduled certificate before its completion date (IST)
+    if (
+      job.event_type === 'CERTIFICATE_DISPATCH' &&
+      payload.scheduledForYmd &&
+      todayYmd < payload.scheduledForYmd
+    ) {
+      results.skippedScheduled++;
+      continue;
+    }
+
+    results.processed++;
 
     try {
       await supabaseAdmin.from('email_outbox').update({
@@ -306,6 +348,13 @@ export async function processOutboxJobsInternal(limit = 10) {
             cert_email_status: 'sent',
             cert_email_sent_at: certSentIso
           }).eq('id', job.registration_id);
+
+          if (!isParticipation) {
+            await supabaseAdmin.from('students').update({
+              status: 'Completed',
+              ...(payload.projectTitle ? { selected_project: payload.projectTitle } : {})
+            }).eq('registration_id', job.registration_id);
+          }
         }
 
         results.succeeded++;

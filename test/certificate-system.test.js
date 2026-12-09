@@ -299,5 +299,80 @@ await test('Certification labels match exact required strings', () => {
   assert.equal(getCertificationLabel('participation'), 'Internship Participation – Training Verified');
 });
 
+// 9. Early Project Completion Scheduling & Premature Release Guard
+await test('Early project completion allows scheduling for completion date while blocking premature public release', () => {
+  const reg = {
+    status: 'Approved',
+    intern_number: 'DES/INT/2026/0410',
+    end_date: '2027-01-05',
+    cert_email_status: null
+  };
+  const student = { id: 's-early', status: 'Active', progress_percentage: 90 };
+  const beforeEndRef = new Date('2026-12-09T06:00:00Z');
+  const onEndRef = new Date('2027-01-05T06:00:00Z');
+
+  // Immediate issuance before end date MUST still fail
+  const immediateBlock = evaluateDualCertificateEligibility({
+    registration: reg,
+    student,
+    requestedType: CERTIFICATE_TYPES.COMPLETION,
+    projectApproved: true,
+    projectTitle: 'Early Capstone Project',
+    allowScheduleBeforeEndDate: false,
+    referenceDate: beforeEndRef
+  });
+  assert.equal(immediateBlock.eligible, false);
+  assert.equal(immediateBlock.code, 'INTERNSHIP_NOT_ENDED');
+
+  // Explicit scheduling before end date with approved project + title succeeds as ELIGIBLE_FOR_SCHEDULE
+  const schedOk = evaluateDualCertificateEligibility({
+    registration: reg,
+    student,
+    requestedType: CERTIFICATE_TYPES.COMPLETION,
+    projectApproved: true,
+    projectTitle: 'Early Capstone Project',
+    allowScheduleBeforeEndDate: true,
+    referenceDate: beforeEndRef
+  });
+  assert.equal(schedOk.eligible, true);
+  assert.equal(schedOk.code, 'ELIGIBLE_FOR_SCHEDULE');
+  assert.equal(schedOk.shouldSchedule, true);
+  assert.equal(schedOk.scheduledForYmd, '2027-01-05');
+
+  // Scheduling without project approval still fails
+  const schedNoApprove = evaluateDualCertificateEligibility({
+    registration: reg,
+    student,
+    requestedType: CERTIFICATE_TYPES.COMPLETION,
+    projectApproved: false,
+    projectTitle: 'Early Capstone Project',
+    allowScheduleBeforeEndDate: true,
+    referenceDate: beforeEndRef
+  });
+  assert.equal(schedNoApprove.eligible, false);
+  assert.equal(schedNoApprove.code, 'PROJECT_NOT_APPROVED');
+
+  // Public verification blocks scheduled certificate BEFORE completion date
+  const regScheduled = { ...reg, cert_email_status: 'scheduled' };
+  const earlyVerify = validateCertificateEligibility({
+    registration: regScheduled,
+    student: { ...student, status: 'Completed' },
+    mode: 'verify',
+    referenceDate: beforeEndRef
+  });
+  assert.equal(earlyVerify.eligible, false);
+  assert.equal(earlyVerify.code, 'CERTIFICATE_SCHEDULED');
+
+  // Public verification unlocks automatically ON the completion date
+  const onDateVerify = validateCertificateEligibility({
+    registration: regScheduled,
+    student: { ...student, status: 'Completed' },
+    mode: 'verify',
+    referenceDate: onEndRef
+  });
+  assert.equal(onDateVerify.eligible, true);
+  assert.equal(onDateVerify.code, 'VERIFIED');
+});
+
 console.log(`\nResult: ${passed} passed, ${failed} failed\n`);
 if (failed > 0) process.exit(1);

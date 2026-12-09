@@ -127,15 +127,18 @@ async function handleInternPortalPost(req, res) {
       res.setHeader('Content-Type', 'application/json');
       const statusCode = eligibility.code === 'NOT_FOUND' ? 404 : 403;
       const friendlyMessage =
-        eligibility.code === 'CERTIFICATE_NOT_ISSUED'
-          ? 'Your internship record was found, but your completion certificate has not been approved & issued by the Admin yet. Please check back once your internship & project are approved.'
-          : eligibility.code === 'NOT_FOUND'
-            ? 'No matching internship record was found for this email and code. Please double-check your registered email address or Intern ID.'
-            : eligibility.message;
+        eligibility.code === 'CERTIFICATE_SCHEDULED'
+          ? eligibility.message
+          : eligibility.code === 'CERTIFICATE_NOT_ISSUED'
+            ? 'Your internship record was found, but your certificate has not been approved & issued by the Admin yet. Please check back once your internship & project are approved.'
+            : eligibility.code === 'NOT_FOUND'
+              ? 'No matching internship record was found for this email and code. Please double-check your registered email address or Intern ID.'
+              : eligibility.message;
 
       return res.status(statusCode).json({
         verified: false,
         code: eligibility.code,
+        scheduledForYmd: eligibility.scheduledForYmd || null,
         error: friendlyMessage
       });
     }
@@ -148,8 +151,8 @@ async function handleInternPortalPost(req, res) {
         .select('payload, processed_at, status')
         .eq('registration_id', registration.id)
         .eq('event_type', 'CERTIFICATE_DISPATCH')
-        .eq('status', 'sent')
-        .order('processed_at', { ascending: false })
+        .in('status', ['sent', 'scheduled'])
+        .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle();
 
@@ -440,8 +443,8 @@ export default async function handler(req, res) {
         .select('payload, processed_at, status')
         .eq('registration_id', registration.id)
         .eq('event_type', 'CERTIFICATE_DISPATCH')
-        .eq('status', 'sent')
-        .order('processed_at', { ascending: false })
+        .in('status', ['sent', 'scheduled'])
+        .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle();
       if (certOutbox) {

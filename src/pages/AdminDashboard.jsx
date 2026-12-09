@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { useNavigate } from 'react-router-dom';
-import { LogOut, Users, Map as MapIcon, Loader2, Download, FileText, FileBadge, Mail, Phone, Globe, User, BookOpen, Clock, Calendar, Monitor, Building, ClipboardList, AlertCircle, Award, PhoneCall, Briefcase, Trash2, Edit, ShoppingBag, Image as ImageIcon, Handshake, TrendingUp, CheckCircle, CheckCircle2, CheckSquare, ListTodo, BarChart2, X, ExternalLink, GraduationCap, Search, Check, Send, Eye, IndianRupee, Wallet, Sparkles, Tag } from 'lucide-react';
+import { LogOut, Users, Map as MapIcon, Loader2, Download, FileText, FileBadge, Mail, Phone, Globe, User, BookOpen, Clock, Calendar, CalendarClock, Monitor, Building, ClipboardList, AlertCircle, Award, PhoneCall, Briefcase, Trash2, Edit, ShoppingBag, Image as ImageIcon, Handshake, TrendingUp, CheckCircle, CheckCircle2, CheckSquare, ListTodo, BarChart2, X, ExternalLink, GraduationCap, Search, Check, Send, Eye, IndianRupee, Wallet, Sparkles, Tag } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { flushSync } from 'react-dom';
 import { toJpeg } from 'html-to-image';
@@ -37,7 +37,8 @@ const AdminDashboard = () => {
 
   // Search & Filter State for Registrations Hub
   const [regSearchTerm, setRegSearchTerm] = useState('');
-  const [regFilterStatus, setRegFilterStatus] = useState('all'); // 'all', 'approved', 'pending'
+  const [regFilterStatus, setRegFilterStatus] = useState('all'); // 'all', 'approved', 'completed', 'scheduled', 'pending'
+  const [togglingCompletedId, setTogglingCompletedId] = useState(null);
   const [regFilterBatchDate, setRegFilterBatchDate] = useState('all'); // 'all' or specific start_date YYYY-MM-DD
   const [regFilterRegDate, setRegFilterRegDate] = useState('all'); // 'all' or specific registered date YYYY-MM-DD
   const [regFilterDomain, setRegFilterDomain] = useState('all');
@@ -952,14 +953,114 @@ const AdminDashboard = () => {
     }
   };
 
+  const isInternCompleted = (reg) => {
+    if (!reg) return false;
+    return reg.is_completed === true || reg.student_status === 'Completed' || reg.cert_email_status === 'sent';
+  };
+
+  const handleToggleInternCompleted = async (reg) => {
+    if (!reg) return;
+    if (reg.status !== 'Approved') {
+      alert('Approve the registration first before marking the intern as Completed.');
+      return;
+    }
+    const currentlyCompleted = isInternCompleted(reg);
+    if (currentlyCompleted && reg.cert_email_status === 'sent') {
+      alert('Certificate has already been issued for this intern, so they remain in the Completed list.');
+      return;
+    }
+    const nextAction = currentlyCompleted ? 'unmark_completed' : 'mark_completed';
+    const confirmMsg = currentlyCompleted
+      ? `Move ${reg.full_name} back from Completed to Active?`
+      : `Mark ${reg.full_name} as Completed and move them to the Completed list?`;
+    if (!window.confirm(confirmMsg)) return;
+
+    setTogglingCompletedId(reg.id);
+    try {
+      const { data: { session: currentSession } } = await supabase.auth.getSession();
+      const res = await fetch('/api/issue-certificate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${currentSession?.access_token || ''}`
+        },
+        body: JSON.stringify({
+          action: nextAction,
+          registrationId: reg.id
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to update completion status');
+      }
+
+      const nextCompleted = Boolean(data.completed);
+      setRegistrations((prev) =>
+        prev.map((r) =>
+          r.id === reg.id
+            ? {
+                ...r,
+                student_status: nextCompleted ? 'Completed' : 'Active',
+                is_completed: nextCompleted || r.cert_email_status === 'sent'
+              }
+            : r
+        )
+      );
+      if (viewingDetailReg?.id === reg.id) {
+        setViewingDetailReg((prev) =>
+          prev
+            ? {
+                ...prev,
+                student_status: nextCompleted ? 'Completed' : 'Active',
+                is_completed: nextCompleted || prev.cert_email_status === 'sent'
+              }
+            : prev
+        );
+      }
+      await fetchRegistrations();
+    } catch (err) {
+      alert(`Error updating completion status: ${err.message}`);
+    } finally {
+      setTogglingCompletedId(null);
+    }
+  };
+
   const fetchRegistrations = async () => {
-    const { data, error } = await supabase
-      .from('registrations')
-      .select('*')
-      .order('created_at', { ascending: false });
-    
+    const [{ data, error }, { data: stuRows }] = await Promise.all([
+      supabase
+        .from('registrations')
+        .select('*')
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('students')
+        .select('id, registration_id, email, intern_number, status, selected_project')
+    ]);
+
     if (!error && data) {
-      setRegistrations(deduplicateRegistrations(data));
+      const byRegId = new Map();
+      const byInternNum = new Map();
+      const byEmail = new Map();
+      (stuRows || []).forEach((s) => {
+        if (s.registration_id) byRegId.set(s.registration_id, s);
+        if (s.intern_number) byInternNum.set(s.intern_number.trim().toLowerCase(), s);
+        if (s.email) byEmail.set(s.email.trim().toLowerCase(), s);
+      });
+
+      const enriched = deduplicateRegistrations(data).map((reg) => {
+        const matchedStudent =
+          byRegId.get(reg.id) ||
+          (reg.intern_number ? byInternNum.get(reg.intern_number.trim().toLowerCase()) : null) ||
+          (reg.email ? byEmail.get(reg.email.trim().toLowerCase()) : null) ||
+          null;
+        const studentStatus = matchedStudent?.status || 'Active';
+        return {
+          ...reg,
+          student_status: studentStatus,
+          student_project_title: matchedStudent?.selected_project || null,
+          is_completed: studentStatus === 'Completed' || reg.cert_email_status === 'sent'
+        };
+      });
+      setRegistrations(enriched);
     }
   };
 
@@ -1988,14 +2089,16 @@ const AdminDashboard = () => {
                         ))}
                       </select>
 
-                      {/* Approval Status Filter */}
+                      {/* Approval / Completion Status Filter */}
                       <select
                         value={regFilterStatus}
                         onChange={(e) => setRegFilterStatus(e.target.value)}
                         className="px-3 py-2 text-xs font-bold rounded-xl border border-slate-200 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-purple-500/20 cursor-pointer"
                       >
                         <option value="all">All Statuses ({registrations.length})</option>
-                        <option value="approved">Approved Only ({registrations.filter(r => r.status === 'Approved').length})</option>
+                        <option value="approved">Approved Only ({registrations.filter(r => r.status === 'Approved' && !isInternCompleted(r)).length})</option>
+                        <option value="completed">Completed Only ({registrations.filter(r => isInternCompleted(r)).length})</option>
+                        <option value="scheduled">Cert Scheduled ({registrations.filter(r => r.cert_email_status === 'scheduled').length})</option>
                         <option value="pending">Pending Only ({registrations.filter(r => r.status !== 'Approved').length})</option>
                       </select>
                     </div>
@@ -2021,7 +2124,9 @@ const AdminDashboard = () => {
                       <tbody className="divide-y divide-slate-100 text-xs">
                         {registrations
                           .filter(reg => {
-                            if (regFilterStatus === 'approved' && reg.status !== 'Approved') return false;
+                            if (regFilterStatus === 'approved' && (reg.status !== 'Approved' || isInternCompleted(reg))) return false;
+                            if (regFilterStatus === 'completed' && !isInternCompleted(reg)) return false;
+                            if (regFilterStatus === 'scheduled' && reg.cert_email_status !== 'scheduled') return false;
                             if (regFilterStatus === 'pending' && reg.status === 'Approved') return false;
                             if (regFilterDomain !== 'all' && reg.domain !== regFilterDomain) return false;
                             if (regFilterBatchDate === 'unset' && reg.start_date) return false;
@@ -2050,7 +2155,9 @@ const AdminDashboard = () => {
                         ) : (
                           registrations
                             .filter(reg => {
-                              if (regFilterStatus === 'approved' && reg.status !== 'Approved') return false;
+                              if (regFilterStatus === 'approved' && (reg.status !== 'Approved' || isInternCompleted(reg))) return false;
+                              if (regFilterStatus === 'completed' && !isInternCompleted(reg)) return false;
+                              if (regFilterStatus === 'scheduled' && reg.cert_email_status !== 'scheduled') return false;
                               if (regFilterStatus === 'pending' && reg.status === 'Approved') return false;
                               if (regFilterDomain !== 'all' && reg.domain !== regFilterDomain) return false;
                               if (regFilterBatchDate === 'unset' && reg.start_date) return false;
@@ -2244,6 +2351,13 @@ const AdminDashboard = () => {
                                       <span className="font-extrabold text-emerald-700 flex items-center gap-0.5">
                                         <CheckCircle className="w-2.5 h-2.5" /> Sent
                                       </span>
+                                    ) : reg.cert_email_status === 'scheduled' ? (
+                                      <span
+                                        className="font-extrabold text-indigo-700 flex items-center gap-0.5"
+                                        title={`Scheduled for automatic delivery on ${reg.end_date || 'completion date'}`}
+                                      >
+                                        <CalendarClock className="w-2.5 h-2.5" /> Scheduled ({reg.end_date || 'End Date'})
+                                      </span>
                                     ) : (
                                       <div className="flex items-center gap-1">
                                         <span className="text-slate-400 font-medium">Pending</span>
@@ -2252,7 +2366,7 @@ const AdminDashboard = () => {
                                           onClick={() => handleSendCertificateEmail(reg)}
                                           disabled={resendingRegId === reg.id}
                                           className="text-[9px] font-bold text-purple-700 hover:text-purple-900 bg-white px-1.5 py-0.2 rounded border border-purple-200 shadow-2xs"
-                                          title="Dispatch Certificate Completion Email"
+                                          title="Dispatch or Schedule Certificate Email"
                                         >
                                           Send
                                         </button>
@@ -2262,15 +2376,28 @@ const AdminDashboard = () => {
                                 </div>
                               </td>
 
-                              {/* Approval Status */}
+                              {/* Approval & Completion Status */}
                               <td className="py-3.5 px-4 whitespace-nowrap">
-                                <span className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wider border ${
-                                  reg.status === 'Approved' 
-                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
-                                    : 'bg-amber-50 text-amber-700 border-amber-200'
-                                }`}>
-                                  {reg.status || 'Pending'}
-                                </span>
+                                <div className="flex flex-col items-start gap-1">
+                                  {isInternCompleted(reg) ? (
+                                    <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wider border bg-teal-50 text-teal-700 border-teal-300 inline-flex items-center gap-1">
+                                      <CheckCircle2 className="w-3 h-3" /> Completed
+                                    </span>
+                                  ) : (
+                                    <span className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wider border ${
+                                      reg.status === 'Approved' 
+                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
+                                        : 'bg-amber-50 text-amber-700 border-amber-200'
+                                    }`}>
+                                      {reg.status || 'Pending'}
+                                    </span>
+                                  )}
+                                  {reg.cert_email_status === 'scheduled' && (
+                                    <span className="px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-indigo-50 text-indigo-700 border border-indigo-200 inline-flex items-center gap-1">
+                                      <CalendarClock className="w-2.5 h-2.5" /> Share on {reg.end_date || 'End Date'}
+                                    </span>
+                                  )}
+                                </div>
                               </td>
 
                               {/* Actions */}
@@ -2284,6 +2411,30 @@ const AdminDashboard = () => {
                                       title="Verify Payment & Queue Offer Letter"
                                     >
                                       {approvingId === reg.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />} Approve
+                                    </button>
+                                  )}
+                                  {reg.status === 'Approved' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleInternCompleted(reg)}
+                                      disabled={togglingCompletedId === reg.id}
+                                      className={`flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold rounded-lg transition-all disabled:opacity-50 cursor-pointer ${
+                                        isInternCompleted(reg)
+                                          ? 'bg-teal-600 hover:bg-teal-700 text-white shadow-xs'
+                                          : 'bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200'
+                                      }`}
+                                      title={
+                                        isInternCompleted(reg)
+                                          ? 'Intern is in the Completed list (click to move back to Active if cert not sent)'
+                                          : 'Mark intern as Completed & move to Completed list'
+                                      }
+                                    >
+                                      {togglingCompletedId === reg.id ? (
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                      ) : (
+                                        <CheckCircle2 className="w-3 h-3" />
+                                      )}
+                                      {isInternCompleted(reg) ? 'Completed' : 'Mark Completed'}
                                     </button>
                                   )}
                                   <button 
@@ -2301,12 +2452,20 @@ const AdminDashboard = () => {
                                     >
                                       <Award className="w-3 h-3" /> Cert PDF
                                     </button>
+                                  ) : reg.status === 'Approved' && reg.cert_email_status === 'scheduled' ? (
+                                    <button 
+                                      onClick={() => setDocPreviewModal({ type: 'certificate', reg })}
+                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg transition-colors shadow-xs"
+                                      title={`Certificate scheduled for ${reg.end_date || 'completion date'} — click to view/edit schedule`}
+                                    >
+                                      <CalendarClock className="w-3 h-3" /> Scheduled
+                                    </button>
                                   ) : (
                                     <button 
                                       onClick={() => handleSendCertificateEmail(reg)}
                                       disabled={reg.status !== 'Approved'}
                                       className="flex items-center gap-1 px-2.5 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-bold rounded-lg transition-colors border border-purple-100 disabled:opacity-40"
-                                      title={reg.status === 'Approved' ? 'Edit, Preview & Issue Official 2-Page Certificate' : 'Approve registration first'}
+                                      title={reg.status === 'Approved' ? 'Edit, Preview, Issue or Schedule Official 2-Page Certificate' : 'Approve registration first'}
                                     >
                                       <Award className="w-3 h-3" /> Issue Cert
                                     </button>
@@ -2338,15 +2497,26 @@ const AdminDashboard = () => {
                               {(viewingDetailReg.full_name || 'I').charAt(0).toUpperCase()}
                             </div>
                             <div>
-                              <h3 className="text-xl font-black text-slate-900 flex items-center gap-2">
+                              <h3 className="text-xl font-black text-slate-900 flex items-center gap-2 flex-wrap">
                                 {viewingDetailReg.full_name}
-                                <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-bold border ${
-                                  viewingDetailReg.status === 'Approved'
-                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                    : 'bg-amber-50 text-amber-700 border-amber-200'
-                                }`}>
-                                  {viewingDetailReg.status || 'Pending'}
-                                </span>
+                                {isInternCompleted(viewingDetailReg) ? (
+                                  <span className="text-[11px] px-2.5 py-0.5 rounded-full font-bold border bg-teal-50 text-teal-700 border-teal-300 inline-flex items-center gap-1">
+                                    <CheckCircle2 className="w-3 h-3" /> Completed
+                                  </span>
+                                ) : (
+                                  <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-bold border ${
+                                    viewingDetailReg.status === 'Approved'
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      : 'bg-amber-50 text-amber-700 border-amber-200'
+                                  }`}>
+                                    {viewingDetailReg.status || 'Pending'}
+                                  </span>
+                                )}
+                                {viewingDetailReg.cert_email_status === 'scheduled' && (
+                                  <span className="text-[10px] px-2 py-0.5 rounded-full font-bold border bg-indigo-50 text-indigo-700 border-indigo-200 inline-flex items-center gap-1">
+                                    <CalendarClock className="w-3 h-3" /> Cert Scheduled ({viewingDetailReg.end_date})
+                                  </span>
+                                )}
                               </h3>
                               <p className="text-xs font-mono text-purple-700 font-bold mt-0.5">
                                 {viewingDetailReg.intern_number ? `Intern ID: ${viewingDetailReg.intern_number}` : 'Intern ID: Not Assigned Yet'}
@@ -2731,6 +2901,10 @@ const AdminDashboard = () => {
                                       <span className="text-emerald-700 font-bold flex items-center gap-1">
                                         <CheckCircle className="w-3 h-3 text-emerald-600" /> Sent
                                       </span>
+                                    ) : viewingDetailReg.cert_email_status === 'scheduled' ? (
+                                      <span className="text-indigo-700 font-bold flex items-center gap-1">
+                                        <CalendarClock className="w-3 h-3 text-indigo-600" /> Scheduled for {viewingDetailReg.end_date || 'Completion Date'}
+                                      </span>
                                     ) : (
                                       <span className="text-slate-400 font-semibold">Pending completion</span>
                                     )}
@@ -2773,6 +2947,25 @@ const AdminDashboard = () => {
                           >
                             <FileText className="w-3.5 h-3.5" /> Offer Letter Editor &amp; Preview
                           </button>
+                          {viewingDetailReg.status === 'Approved' && (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleInternCompleted(viewingDetailReg)}
+                              disabled={togglingCompletedId === viewingDetailReg.id}
+                              className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl transition-all shadow-sm cursor-pointer disabled:opacity-50 ${
+                                isInternCompleted(viewingDetailReg)
+                                  ? 'bg-teal-600 hover:bg-teal-700 text-white'
+                                  : 'bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200'
+                              }`}
+                            >
+                              {togglingCompletedId === viewingDetailReg.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                              )}
+                              {isInternCompleted(viewingDetailReg) ? 'Marked Completed' : 'Mark Intern Completed'}
+                            </button>
+                          )}
                           {viewingDetailReg.status === 'Approved' && (
                             <button
                               onClick={() => {

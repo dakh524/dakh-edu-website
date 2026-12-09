@@ -15,7 +15,9 @@ import {
   ShieldCheck,
   Sparkles,
   ArrowUpCircle,
-  Lock
+  Lock,
+  CalendarClock,
+  XCircle
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
@@ -63,6 +65,31 @@ function deriveCertIdPreview(internNumber) {
   if (/(^|\/)INT(\/|$)/i.test(trimmed)) return trimmed.replace(/(^|\/)INT(\/|$)/i, '$1CERT$2');
   if (/(^|\/)INTERN(\/|$)/i.test(trimmed)) return trimmed.replace(/(^|\/)INTERN(\/|$)/i, '$1CERT$2');
   return trimmed;
+}
+
+function getTodayKolkataYMD() {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(new Date());
+  const y = parts.find((p) => p.type === 'year')?.value;
+  const m = parts.find((p) => p.type === 'month')?.value;
+  const d = parts.find((p) => p.type === 'day')?.value;
+  return y && m && d ? `${y}-${m}-${d}` : new Date().toISOString().split('T')[0];
+}
+
+function formatShortDateLabel(ymd) {
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return ymd || 'Completion Date';
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC'
+  });
 }
 
 /**
@@ -113,6 +140,7 @@ const AdminDocumentPreviewModal = ({
   const [savingDb, setSavingDb] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [sendingEmail, setSendingEmail] = useState(false);
+  const [cancellingSchedule, setCancellingSchedule] = useState(false);
   const [statusMessage, setStatusMessage] = useState(null);
 
   // Cleanup blob URL on unmount
@@ -258,25 +286,34 @@ const AdminDocumentPreviewModal = ({
           setEligibilityInfo(el);
 
           const defaultType =
+            el.scheduledCertificateType ||
             el.recommendedType ||
             el.currentIssuedType ||
             (el.isProjectVerifiedInDb ? 'completion' : 'participation');
 
+          const defaultIssueDate = el.existingIssueDate
+            ? toInputDate(el.existingIssueDate, true)
+            : (!el.endDatePassed && el.endDateYmd)
+              ? el.endDateYmd
+              : form.issueDate;
+
           const nextForm = {
             ...form,
             certificateType: defaultType,
-            projectApproved: Boolean(el.isProjectVerifiedInDb),
+            projectApproved: Boolean(el.isProjectVerifiedInDb || el.isScheduled),
             trainingVerified: Boolean(el.isTrainingVerifiedInDb),
             projectTitle: el.studentProjectTitle || form.projectTitle,
-            issueDate: el.existingIssueDate ? toInputDate(el.existingIssueDate, true) : form.issueDate
+            issueDate: defaultIssueDate
           };
           setForm(nextForm);
 
-          // Automatically render preview if currently eligible for the recommended type
-          if (el.endDatePassed && ((defaultType === 'completion' && nextForm.projectApproved) || (defaultType === 'participation' && nextForm.trainingVerified))) {
+          // Automatically render preview when verification is ready (including early-completion schedule preview)
+          if ((defaultType === 'completion' && nextForm.projectApproved) || (defaultType === 'participation' && nextForm.trainingVerified)) {
             handleRefreshPreview(nextForm);
-          } else if (!el.endDatePassed) {
-            setPreviewError(el.recommendationReason || `Certificates cannot be generated before internship end date (${el.endDateYmd || 'pending'}).`);
+          } else if (!el.endDatePassed && el.endDateYmd) {
+            setPreviewError(
+              `Internship ends on ${formatShortDateLabel(el.endDateYmd)}. Check the project approval confirmation box to preview the certificate and schedule automatic delivery on the completion date.`
+            );
           }
         }
       } catch (err) {
@@ -359,7 +396,47 @@ const AdminDocumentPreviewModal = ({
     }
   };
 
-  const handleSaveAndSendEmail = async (forceDespiteWarnings = false) => {
+  const handleCancelScheduled = async () => {
+    if (!window.confirm('Cancel the scheduled automatic certificate delivery on completion date?')) return;
+    setCancellingSchedule(true);
+    setStatusMessage(null);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await fetch('/api/issue-certificate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session?.access_token || ''}`
+        },
+        body: JSON.stringify({
+          action: 'cancel_scheduled_certificate',
+          registrationId: reg.id
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to cancel scheduled certificate');
+      }
+      setEligibilityInfo((prev) =>
+        prev
+          ? {
+              ...prev,
+              isScheduled: false,
+              scheduledForYmd: null,
+              scheduledCertificateType: null
+            }
+          : prev
+      );
+      setStatusMessage({ type: 'success', text: 'Scheduled certificate delivery cancelled.' });
+      if (onSuccess) onSuccess();
+    } catch (err) {
+      setStatusMessage({ type: 'error', text: err.message });
+    } finally {
+      setCancellingSchedule(false);
+    }
+  };
+
+  const handleSaveAndSendEmail = async (forceDespiteWarnings = false, scheduleForCompletionDate = false) => {
     setSendingEmail(true);
     setStatusMessage(null);
     try {
@@ -449,6 +526,7 @@ const AdminDocumentPreviewModal = ({
             endDate: form.endDate || null,
             projectTitle: form.certificateType === 'completion' ? form.projectTitle : '',
             issueDate: form.issueDate || null,
+            scheduleForCompletionDate: Boolean(scheduleForCompletionDate),
             forceDespiteWarnings
           })
         });
@@ -464,7 +542,27 @@ const AdminDocumentPreviewModal = ({
         }
 
         if (!res.ok || !data.success) {
-          throw new Error(data.error || 'Failed to issue & email Certificate');
+          throw new Error(data.error || 'Failed to process Certificate request');
+        }
+
+        if (data.scheduled) {
+          setEligibilityInfo((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  isScheduled: true,
+                  scheduledForYmd: data.scheduledForYmd,
+                  scheduledCertificateType: data.certificateType,
+                  isInternCompleted: true
+                }
+              : prev
+          );
+          setStatusMessage({
+            type: 'success',
+            text: `Approved & Scheduled! ${data.certificationLabel} (${data.certificateId}) will be shared automatically with ${reg.email} on the intern's completion date (${formatShortDateLabel(data.scheduledForYmd)}).`
+          });
+          if (onSuccess) onSuccess();
+          return;
         }
 
         setEligibilityInfo((prev) =>
@@ -472,6 +570,8 @@ const AdminDocumentPreviewModal = ({
             ? {
                 ...prev,
                 currentIssuedType: data.certificateType,
+                isScheduled: false,
+                scheduledForYmd: null,
                 previousSuperseded: data.previousSuperseded || prev.previousSuperseded
               }
             : prev
@@ -495,6 +595,10 @@ const AdminDocumentPreviewModal = ({
     }
   };
 
+  const todayIstYmd = getTodayKolkataYMD();
+  const effectiveEndYmd = form.endDate || eligibilityInfo?.endDateYmd || '';
+  const isBeforeEndDate = !isOffer && Boolean(effectiveEndYmd) && todayIstYmd < effectiveEndYmd;
+  const isScheduledForCompletion = !isOffer && Boolean(eligibilityInfo?.isScheduled);
   const isParticipationSelected = !isOffer && form.certificateType === 'participation';
   const isUpgradeMode =
     !isOffer &&
@@ -557,26 +661,32 @@ const AdminDocumentPreviewModal = ({
                   </div>
                 ) : eligibilityInfo && (
                   <div className={`p-3.5 rounded-2xl border text-xs space-y-1.5 ${
-                    !eligibilityInfo.endDatePassed
-                      ? 'bg-amber-50 border-amber-300 text-amber-900'
-                      : eligibilityInfo.canUpgradeToCompletion
-                        ? 'bg-indigo-50 border-indigo-200 text-indigo-900'
-                        : 'bg-purple-50/80 border-purple-200 text-purple-950'
+                    isScheduledForCompletion
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                      : isBeforeEndDate
+                        ? 'bg-amber-50 border-amber-300 text-amber-900'
+                        : eligibilityInfo.canUpgradeToCompletion
+                          ? 'bg-indigo-50 border-indigo-200 text-indigo-900'
+                          : 'bg-purple-50/80 border-purple-200 text-purple-950'
                   }`}>
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="font-black flex items-center gap-1.5">
-                        {!eligibilityInfo.endDatePassed ? (
-                          <Lock className="w-3.5 h-3.5 text-amber-600" />
+                        {isScheduledForCompletion ? (
+                          <CalendarClock className="w-3.5 h-3.5 text-emerald-600" />
+                        ) : isBeforeEndDate ? (
+                          <CalendarClock className="w-3.5 h-3.5 text-amber-600" />
                         ) : eligibilityInfo.canUpgradeToCompletion ? (
                           <ArrowUpCircle className="w-3.5 h-3.5 text-indigo-600" />
                         ) : (
                           <Sparkles className="w-3.5 h-3.5 text-[#620866]" />
                         )}
-                        {!eligibilityInfo.endDatePassed
-                          ? 'Certificate Locked Until End Date'
-                          : eligibilityInfo.recommendedType === 'completion'
-                            ? 'Recommended: Internship Completion Certificate'
-                            : 'Recommended: Training Participation Certificate'}
+                        {isScheduledForCompletion
+                          ? `Scheduled for Auto-Share on ${formatShortDateLabel(eligibilityInfo.scheduledForYmd || effectiveEndYmd)}`
+                          : isBeforeEndDate
+                            ? `Early Completion Mode — Ends ${formatShortDateLabel(effectiveEndYmd)}`
+                            : eligibilityInfo.recommendedType === 'completion'
+                              ? 'Recommended: Internship Completion Certificate'
+                              : 'Recommended: Training Participation Certificate'}
                       </span>
                       {eligibilityInfo.currentIssuedType && (
                         <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-white border border-purple-200 text-purple-800 uppercase">
@@ -585,18 +695,35 @@ const AdminDocumentPreviewModal = ({
                       )}
                     </div>
                     <p className="text-[11px] font-medium leading-relaxed opacity-90">
-                      {eligibilityInfo.recommendationReason}
+                      {isScheduledForCompletion
+                        ? `Project is approved and official certificate is queued for automatic email delivery on ${formatShortDateLabel(eligibilityInfo.scheduledForYmd || effectiveEndYmd)}.`
+                        : isBeforeEndDate
+                          ? `Intern's completion date is ${formatShortDateLabel(effectiveEndYmd)}. If they completed their project early, approve now and click "Approve & Share on Completion Date" below — the system will auto-deliver it on ${formatShortDateLabel(effectiveEndYmd)}.`
+                          : eligibilityInfo.recommendationReason}
                     </p>
-                    <div className="flex flex-wrap gap-2 pt-0.5 text-[10px] font-bold text-slate-600">
-                      <span className="bg-white/80 px-2 py-0.5 rounded border border-slate-200">
-                        End Date: {eligibilityInfo.endDateYmd || 'Not Set'}
-                      </span>
-                      <span className="bg-white/80 px-2 py-0.5 rounded border border-slate-200">
-                        Approved Projects: {eligibilityInfo.approvedSubmissionsCount || 0}
-                      </span>
-                      <span className="bg-white/80 px-2 py-0.5 rounded border border-slate-200">
-                        Completed Modules: {eligibilityInfo.completedModulesCount || 0}
-                      </span>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <div className="flex flex-wrap gap-2 text-[10px] font-bold text-slate-600">
+                        <span className="bg-white/80 px-2 py-0.5 rounded border border-slate-200">
+                          End Date: {formatShortDateLabel(effectiveEndYmd) || 'Not Set'}
+                        </span>
+                        <span className="bg-white/80 px-2 py-0.5 rounded border border-slate-200">
+                          Approved Projects: {eligibilityInfo.approvedSubmissionsCount || 0}
+                        </span>
+                        <span className="bg-white/80 px-2 py-0.5 rounded border border-slate-200">
+                          Completed Modules: {eligibilityInfo.completedModulesCount || 0}
+                        </span>
+                      </div>
+                      {isScheduledForCompletion && (
+                        <button
+                          type="button"
+                          onClick={handleCancelScheduled}
+                          disabled={cancellingSchedule}
+                          className="inline-flex items-center gap-1 text-[10px] font-extrabold text-rose-700 hover:text-rose-900 bg-white px-2.5 py-1 rounded-lg border border-rose-200 cursor-pointer disabled:opacity-50"
+                        >
+                          {cancellingSchedule ? <Loader2 className="w-3 h-3 animate-spin" /> : <XCircle className="w-3 h-3" />}
+                          Cancel Schedule
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -998,43 +1125,71 @@ const AdminDocumentPreviewModal = ({
             <button
               type="button"
               onClick={handleDownloadPdf}
-              disabled={downloading || previewLoading}
-              className="px-5 py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-extrabold text-xs flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              disabled={downloading || previewLoading || isBeforeEndDate}
+              title={
+                isBeforeEndDate
+                  ? `Certificate download unlocks on internship completion date (${formatShortDateLabel(effectiveEndYmd)})`
+                  : 'Download Official 2-Page PDF'
+              }
+              className="px-5 py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-extrabold text-xs flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
-              {downloading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-              Download PDF
+              {downloading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : isBeforeEndDate ? <Lock className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
+              {isBeforeEndDate ? 'Download Locked Until End Date' : 'Download PDF'}
             </button>
 
-            <button
-              type="button"
-              onClick={() => handleSaveAndSendEmail(warnings.length > 0)}
-              disabled={sendingEmail || previewLoading}
-              className={`px-5 py-2.5 rounded-xl text-white font-extrabold text-xs flex items-center gap-1.5 shadow-md transition-all cursor-pointer disabled:opacity-50 ${
-                isOffer
-                  ? 'bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700'
-                  : isParticipationSelected
-                    ? 'bg-gradient-to-r from-orange-500 to-[#620866] hover:from-orange-600 hover:to-[#4f0653]'
-                    : 'bg-gradient-to-r from-[#620866] to-orange-500 hover:from-[#4f0653] hover:to-orange-600'
-              }`}
-            >
-              {sendingEmail ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  Issuing &amp; Sending Email...
-                </>
-              ) : (
-                <>
-                  <Send className="w-3.5 h-3.5" />
-                  {isOffer
-                    ? 'Save & Send Offer Letter Email'
-                    : isUpgradeMode
-                      ? 'Upgrade to Completion Certificate & Email'
-                      : isParticipationSelected
-                        ? 'Issue Training Participation Certificate & Email'
-                        : 'Issue Internship Completion Certificate & Email'}
-                </>
-              )}
-            </button>
+            {isBeforeEndDate ? (
+              <button
+                type="button"
+                onClick={() => handleSaveAndSendEmail(warnings.length > 0, true)}
+                disabled={sendingEmail || previewLoading}
+                className="px-5 py-2.5 rounded-xl text-white font-extrabold text-xs flex items-center gap-1.5 shadow-md transition-all cursor-pointer disabled:opacity-50 bg-gradient-to-r from-[#620866] via-purple-700 to-orange-500 hover:from-[#4f0653] hover:to-orange-600"
+              >
+                {sendingEmail ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Approving &amp; Scheduling...
+                  </>
+                ) : (
+                  <>
+                    <CalendarClock className="w-4 h-4" />
+                    {isScheduledForCompletion
+                      ? `Update Scheduled Share (${formatShortDateLabel(effectiveEndYmd)})`
+                      : `Approve & Share on Completion Date (${formatShortDateLabel(effectiveEndYmd)})`}
+                  </>
+                )}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleSaveAndSendEmail(warnings.length > 0, false)}
+                disabled={sendingEmail || previewLoading}
+                className={`px-5 py-2.5 rounded-xl text-white font-extrabold text-xs flex items-center gap-1.5 shadow-md transition-all cursor-pointer disabled:opacity-50 ${
+                  isOffer
+                    ? 'bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700'
+                    : isParticipationSelected
+                      ? 'bg-gradient-to-r from-orange-500 to-[#620866] hover:from-orange-600 hover:to-[#4f0653]'
+                      : 'bg-gradient-to-r from-[#620866] to-orange-500 hover:from-[#4f0653] hover:to-orange-600'
+                }`}
+              >
+                {sendingEmail ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Issuing &amp; Sending Email...
+                  </>
+                ) : (
+                  <>
+                    <Send className="w-3.5 h-3.5" />
+                    {isOffer
+                      ? 'Save & Send Offer Letter Email'
+                      : isUpgradeMode
+                        ? 'Upgrade to Completion Certificate & Email'
+                        : isParticipationSelected
+                          ? 'Issue Training Participation Certificate & Email'
+                          : 'Issue Internship Completion Certificate & Email'}
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </div>
       </div>

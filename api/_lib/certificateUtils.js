@@ -246,7 +246,13 @@ export function buildVerificationUrl({
  * Validate whether a registration/student pair is approved & eligible for certificate issuance or public verification.
  * Preserves full backward compatibility with all existing tests & legacy issued certificates.
  */
-export function validateCertificateEligibility({ registration, student = null, legacyCert = null, mode = 'verify' }) {
+export function validateCertificateEligibility({
+  registration,
+  student = null,
+  legacyCert = null,
+  mode = 'verify',
+  referenceDate = new Date()
+}) {
   if (!registration && !student && !legacyCert) {
     return {
       eligible: false,
@@ -289,8 +295,40 @@ export function validateCertificateEligibility({ registration, student = null, l
 
   // Public verification & download check: must confirm certificate has been issued / completed
   const isCertSent = registration?.cert_email_status === 'sent';
+  const isCertScheduled = registration?.cert_email_status === 'scheduled';
   const isStudentCompleted = student?.status === 'Completed';
   const hasLegacyCert = Boolean(legacyCert);
+
+  const effectiveEndDate = registration?.end_date || student?.end_date || null;
+  const endCheck = effectiveEndDate ? hasInternshipEnded(effectiveEndDate, referenceDate) : null;
+
+  // Guard: If certificate is approved & scheduled for the completion date, keep it locked until that date!
+  if (isCertScheduled) {
+    if (endCheck && !endCheck.ended) {
+      return {
+        eligible: false,
+        code: 'CERTIFICATE_SCHEDULED',
+        scheduledForYmd: endCheck.endYmd,
+        message: `Your project has been approved! Your official certificate is scheduled to be shared automatically on your internship completion date (${endCheck.endYmd}).`
+      };
+    }
+    return {
+      eligible: true,
+      code: 'VERIFIED',
+      internNumber,
+      certificateId: deriveCertificateId(internNumber)
+    };
+  }
+
+  // Guard: If Admin marked intern completed early before end date (and cert not sent/legacy), do not release early
+  if (isStudentCompleted && !isCertSent && !hasLegacyCert && endCheck && !endCheck.ended) {
+    return {
+      eligible: false,
+      code: 'CERTIFICATE_SCHEDULED',
+      scheduledForYmd: endCheck.endYmd,
+      message: `Your internship work is marked completed. Your official certificate will be available on your internship completion date (${endCheck.endYmd}).`
+    };
+  }
 
   if (!isCertSent && !isStudentCompleted && !hasLegacyCert) {
     return {
@@ -328,9 +366,10 @@ export function evaluateDualCertificateEligibility({
   projectTitle = '',
   trainingVerified = false,
   overrideEndDate = null,
+  allowScheduleBeforeEndDate = false,
   referenceDate = new Date()
 }) {
-  const baseCheck = validateCertificateEligibility({ registration, student, mode: 'issue' });
+  const baseCheck = validateCertificateEligibility({ registration, student, mode: 'issue', referenceDate });
   if (!baseCheck.eligible) {
     return {
       eligible: false,
@@ -340,6 +379,9 @@ export function evaluateDualCertificateEligibility({
       canIssueCompletion: false,
       canIssueParticipation: false,
       canUpgradeToCompletion: false,
+      canScheduleBeforeEndDate: false,
+      isScheduled: false,
+      scheduledForYmd: null,
       endDatePassed: false,
       projectStatus: 'unapproved',
       trainingStatus: 'unverified'
@@ -349,7 +391,18 @@ export function evaluateDualCertificateEligibility({
   const effectiveEndDate = overrideEndDate || registration?.end_date || student?.end_date || null;
   const endCheck = hasInternshipEnded(effectiveEndDate, referenceDate);
 
-  // Determine current issued certificate type (if any)
+  // Detect scheduled-for-completion-date certificate job
+  const isScheduled =
+    existingCertOutbox?.status === 'scheduled' ||
+    registration?.cert_email_status === 'scheduled';
+  const scheduledForYmd = isScheduled
+    ? (existingCertOutbox?.payload?.scheduledForYmd || endCheck.endYmd || null)
+    : null;
+  const scheduledCertificateType = isScheduled
+    ? normalizeCertificateType(existingCertOutbox?.payload?.certificateType || CERTIFICATE_TYPES.COMPLETION)
+    : null;
+
+  // Determine current issued certificate type (if already sent)
   const isAlreadyIssued = registration?.cert_email_status === 'sent' || Boolean(existingCertOutbox?.status === 'sent');
   const currentIssuedType = isAlreadyIssued
     ? normalizeCertificateType(existingCertOutbox?.payload?.certificateType || CERTIFICATE_TYPES.COMPLETION)
@@ -362,6 +415,7 @@ export function evaluateDualCertificateEligibility({
   const isProjectVerifiedInDb =
     hasApprovedSubmission ||
     hasCompletedProjectInDb ||
+    (isScheduled && scheduledCertificateType === CERTIFICATE_TYPES.COMPLETION) ||
     (isAlreadyIssued && currentIssuedType === CERTIFICATE_TYPES.COMPLETION);
   const effectiveProjectApproved = isProjectVerifiedInDb || (Boolean(projectApproved) && Boolean(String(projectTitle || '').trim()));
 
@@ -376,14 +430,19 @@ export function evaluateDualCertificateEligibility({
     Boolean(existingCertOutbox?.payload?.trainingVerified);
   const effectiveTrainingVerified = isTrainingVerifiedInDb || Boolean(trainingVerified);
 
+  const canScheduleBeforeEndDate = !endCheck.missingEndDate && !endCheck.ended;
+
   // Auto-recommendation based on verified eligibility and project status
   let recommendedType = null;
   let recommendationReason = '';
 
   if (endCheck.missingEndDate) {
-    recommendationReason = 'Internship end date is not set yet. Please set the internship schedule before issuing a certificate.';
+    recommendationReason = 'Internship end date is not set yet. Please set the internship schedule before issuing or scheduling a certificate.';
   } else if (!endCheck.ended) {
-    recommendationReason = `Internship ends on ${endCheck.endYmd}. Certificates cannot be generated before the internship end date.`;
+    recommendedType = effectiveProjectApproved ? CERTIFICATE_TYPES.COMPLETION : CERTIFICATE_TYPES.COMPLETION;
+    recommendationReason = isScheduled
+      ? `Approved & scheduled! Official certificate will be shared automatically on the intern's completion date (${scheduledForYmd || endCheck.endYmd}).`
+      : `Internship ends on ${endCheck.endYmd}. If the intern completed their project early, you can approve now and schedule automatic delivery on ${endCheck.endYmd}.`;
   } else if (effectiveProjectApproved) {
     recommendedType = CERTIFICATE_TYPES.COMPLETION;
     recommendationReason =
@@ -406,7 +465,7 @@ export function evaluateDualCertificateEligibility({
   const canUpgradeToCompletion =
     currentIssuedType === CERTIFICATE_TYPES.PARTICIPATION && endCheck.ended;
 
-  // If a specific requestedType was provided (for backend issuance enforcement), validate it strictly!
+  // If a specific requestedType was provided (for backend issuance/scheduling enforcement), validate it strictly!
   if (requestedType) {
     const normalizedReq = normalizeCertificateType(requestedType);
 
@@ -414,9 +473,13 @@ export function evaluateDualCertificateEligibility({
       return {
         eligible: false,
         code: 'MISSING_END_DATE',
-        message: 'Cannot generate certificate: internship end date is missing. Please update the schedule first.',
+        message: 'Cannot generate or schedule certificate: internship end date is missing. Please update the schedule first.',
         recommendedType,
         currentIssuedType,
+        isScheduled,
+        scheduledForYmd,
+        scheduledCertificateType,
+        canScheduleBeforeEndDate: false,
         canIssueCompletion,
         canIssueParticipation,
         canUpgradeToCompletion,
@@ -426,13 +489,17 @@ export function evaluateDualCertificateEligibility({
       };
     }
 
-    if (!endCheck.ended) {
+    if (!endCheck.ended && !allowScheduleBeforeEndDate) {
       return {
         eligible: false,
         code: 'INTERNSHIP_NOT_ENDED',
-        message: `Certificates cannot be generated before the internship end date (${endCheck.endYmd}). Today is ${endCheck.todayYmd}.`,
+        message: `Certificates cannot be generated before the internship end date (${endCheck.endYmd}). Today is ${endCheck.todayYmd}. Use "Approve & Share on Completion Date" to schedule automatic delivery.`,
         recommendedType,
         currentIssuedType,
+        isScheduled,
+        scheduledForYmd,
+        scheduledCertificateType,
+        canScheduleBeforeEndDate: true,
         canIssueCompletion,
         canIssueParticipation,
         canUpgradeToCompletion,
@@ -450,10 +517,14 @@ export function evaluateDualCertificateEligibility({
           message: 'Project Completion Certificate requires verified project submission, approval confirmation, and a valid Project Title.',
           recommendedType,
           currentIssuedType,
+          isScheduled,
+          scheduledForYmd,
+          scheduledCertificateType,
+          canScheduleBeforeEndDate,
           canIssueCompletion,
           canIssueParticipation,
           canUpgradeToCompletion,
-          endDatePassed: true,
+          endDatePassed: endCheck.ended,
           endDateYmd: endCheck.endYmd,
           todayYmd: endCheck.todayYmd
         };
@@ -465,10 +536,14 @@ export function evaluateDualCertificateEligibility({
           message: 'Project Title is required for the Project Completion Certificate.',
           recommendedType,
           currentIssuedType,
+          isScheduled,
+          scheduledForYmd,
+          scheduledCertificateType,
+          canScheduleBeforeEndDate,
           canIssueCompletion,
           canIssueParticipation,
           canUpgradeToCompletion,
-          endDatePassed: true,
+          endDatePassed: endCheck.ended,
           endDateYmd: endCheck.endYmd,
           todayYmd: endCheck.todayYmd
         };
@@ -483,10 +558,14 @@ export function evaluateDualCertificateEligibility({
           message: 'This intern already holds an active Internship Completion Certificate (Project Verified) and cannot be downgraded to Training Participation.',
           recommendedType: CERTIFICATE_TYPES.COMPLETION,
           currentIssuedType,
+          isScheduled,
+          scheduledForYmd,
+          scheduledCertificateType,
+          canScheduleBeforeEndDate,
           canIssueCompletion,
           canIssueParticipation: false,
           canUpgradeToCompletion: false,
-          endDatePassed: true,
+          endDatePassed: endCheck.ended,
           endDateYmd: endCheck.endYmd,
           todayYmd: endCheck.todayYmd
         };
@@ -496,24 +575,33 @@ export function evaluateDualCertificateEligibility({
         return {
           eligible: false,
           code: 'TRAINING_NOT_VERIFIED',
-          message: 'Training participation must be verified (via LMS progress or explicit Admin verification) before issuing a Training Participation Certificate.',
+          message: 'Training participation must be verified (via LMS progress or explicit Admin verification) before issuing or scheduling a Training Participation Certificate.',
           recommendedType,
           currentIssuedType,
+          isScheduled,
+          scheduledForYmd,
+          scheduledCertificateType,
+          canScheduleBeforeEndDate,
           canIssueCompletion,
           canIssueParticipation,
           canUpgradeToCompletion,
-          endDatePassed: true,
+          endDatePassed: endCheck.ended,
           endDateYmd: endCheck.endYmd,
           todayYmd: endCheck.todayYmd
         };
       }
     }
 
+    const shouldSchedule = !endCheck.ended && allowScheduleBeforeEndDate;
+
     return {
       eligible: true,
-      code: currentIssuedType === CERTIFICATE_TYPES.PARTICIPATION && normalizedReq === CERTIFICATE_TYPES.COMPLETION
-        ? 'ELIGIBLE_FOR_UPGRADE'
-        : 'ELIGIBLE',
+      code: shouldSchedule
+        ? 'ELIGIBLE_FOR_SCHEDULE'
+        : currentIssuedType === CERTIFICATE_TYPES.PARTICIPATION && normalizedReq === CERTIFICATE_TYPES.COMPLETION
+          ? 'ELIGIBLE_FOR_UPGRADE'
+          : 'ELIGIBLE',
+      shouldSchedule,
       internNumber: baseCheck.internNumber,
       certificateId: baseCheck.certificateId,
       certificateType: normalizedReq,
@@ -522,10 +610,14 @@ export function evaluateDualCertificateEligibility({
       recommendedType,
       recommendationReason,
       currentIssuedType,
+      isScheduled,
+      scheduledForYmd: shouldSchedule ? endCheck.endYmd : scheduledForYmd,
+      scheduledCertificateType,
+      canScheduleBeforeEndDate,
       canIssueCompletion,
       canIssueParticipation,
       canUpgradeToCompletion,
-      endDatePassed: true,
+      endDatePassed: endCheck.ended,
       endDateYmd: endCheck.endYmd,
       todayYmd: endCheck.todayYmd,
       isProjectVerifiedInDb,
@@ -543,6 +635,10 @@ export function evaluateDualCertificateEligibility({
     recommendedType,
     recommendationReason,
     currentIssuedType,
+    isScheduled,
+    scheduledForYmd,
+    scheduledCertificateType,
+    canScheduleBeforeEndDate,
     canIssueCompletion,
     canIssueParticipation,
     canUpgradeToCompletion,
