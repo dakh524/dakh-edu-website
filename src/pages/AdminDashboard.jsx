@@ -26,6 +26,12 @@ const AdminDashboard = () => {
   const [customDurationInput, setCustomDurationInput] = useState('30 Days');
   const [isSavingSchedule, setIsSavingSchedule] = useState(false);
 
+  // Built-in Duration Calculator state (inside Internship Management Hub)
+  const [showDurationCalc, setShowDurationCalc] = useState(false);
+  const [calcStartDate, setCalcStartDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [calcDays, setCalcDays] = useState(30);
+  const [calcEndDate, setCalcEndDate] = useState('');
+
   // Email Manager State
   const [emailTargetType, setEmailTargetType] = useState('all'); // 'all', 'approved', 'pending'
   const [emailSubject, setEmailSubject] = useState('');
@@ -973,6 +979,39 @@ const AdminDashboard = () => {
     const dt = new Date(Date.UTC(y, m - 1, d));
     dt.setUTCDate(dt.getUTCDate() + days);
     return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+  };
+
+  const computeInclusiveDaysBetween = (startStr, endStr) => {
+    if (!startStr || !endStr) return null;
+    try {
+      const s = strictParseDate(startStr);
+      const e = strictParseDate(endStr);
+      const diff = Math.round((e.getTime() - s.getTime()) / 86400000) + 1;
+      return diff > 0 ? diff : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const handleCalcStartOrDaysChange = (nextStart, nextDays) => {
+    setCalcStartDate(nextStart);
+    const numDays = Math.max(1, parseInt(nextDays, 10) || 1);
+    setCalcDays(numDays);
+    if (nextStart) {
+      try {
+        setCalcEndDate(computeInclusiveEndDate(nextStart, `${numDays} Days`));
+      } catch {
+        setCalcEndDate('');
+      }
+    }
+  };
+
+  const handleCalcEndChange = (nextEnd) => {
+    setCalcEndDate(nextEnd);
+    const days = computeInclusiveDaysBetween(calcStartDate, nextEnd);
+    if (days) {
+      setCalcDays(days);
+    }
   };
 
   const matchesEndDateFilter = (reg, filterVal) => {
@@ -2031,15 +2070,115 @@ const AdminDashboard = () => {
                   <h2 className="text-2xl font-black text-slate-900 tracking-tight">Internship Management Hub</h2>
                   <p className="text-slate-500 font-medium text-sm mt-0.5">Verify students, manage schedules & dates, issue certificates, and dispatch emails.</p>
                 </div>
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextOpen = !showDurationCalc;
+                      setShowDurationCalc(nextOpen);
+                      if (nextOpen && calcStartDate && !calcEndDate) {
+                        handleCalcStartOrDaysChange(calcStartDate, calcDays);
+                      }
+                    }}
+                    className={`px-4 py-2 font-bold rounded-xl transition-all text-xs flex items-center gap-2 border shadow-sm cursor-pointer ${
+                      showDurationCalc
+                        ? 'bg-purple-600 text-white border-purple-600'
+                        : 'bg-purple-50 hover:bg-purple-100 text-purple-700 border-purple-200'
+                    }`}
+                  >
+                    <Clock className="w-3.5 h-3.5" /> Duration Calculator
+                  </button>
                   <button 
                     onClick={fetchRegistrations} 
-                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition-all text-xs flex items-center gap-2 border border-slate-200/80 shadow-sm"
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition-all text-xs flex items-center gap-2 border border-slate-200/80 shadow-sm cursor-pointer"
                   >
                     <Loader2 className="w-3.5 h-3.5" /> Refresh Data
                   </button>
                 </div>
               </div>
+
+              {/* Built-in Inclusive Duration & End Date Calculator */}
+              {showDurationCalc && (
+                <div className="mb-6 p-5 rounded-2xl bg-gradient-to-r from-purple-50/90 via-white to-orange-50/70 border border-purple-200 shadow-sm">
+                  <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
+                    <div>
+                      <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                        <CalendarClock className="w-4 h-4 text-purple-600" />
+                        Inclusive Internship Duration Calculator
+                      </h3>
+                      <p className="text-[11px] text-slate-500 font-medium">
+                        Matches backend schedule validation: inclusive days = (End Date − Start Date) + 1
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {[15, 30, 45, 60, 90].map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => handleCalcStartOrDaysChange(calcStartDate, d)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition-colors cursor-pointer ${
+                            Number(calcDays) === d
+                              ? 'bg-purple-600 text-white border-purple-600'
+                              : 'bg-white text-slate-700 border-slate-200 hover:border-purple-300'
+                          }`}
+                        >
+                          {d} Days
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+                    <div>
+                      <label className="block text-[11px] font-extrabold text-slate-600 uppercase mb-1">Start Date</label>
+                      <input
+                        type="date"
+                        value={calcStartDate}
+                        onChange={(e) => handleCalcStartOrDaysChange(e.target.value, calcDays)}
+                        className="w-full px-3 py-2 text-xs font-bold rounded-xl border border-slate-200 bg-white text-slate-900 focus:border-purple-500 outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-extrabold text-slate-600 uppercase mb-1">Duration (Days)</label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="365"
+                        value={calcDays}
+                        onChange={(e) => handleCalcStartOrDaysChange(calcStartDate, e.target.value)}
+                        className="w-full px-3 py-2 text-xs font-bold rounded-xl border border-slate-200 bg-white text-slate-900 focus:border-purple-500 outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-extrabold text-slate-600 uppercase mb-1">End Date (Inclusive)</label>
+                      <input
+                        type="date"
+                        value={calcEndDate}
+                        onChange={(e) => handleCalcEndChange(e.target.value)}
+                        className="w-full px-3 py-2 text-xs font-bold rounded-xl border border-slate-200 bg-white text-slate-900 focus:border-purple-500 outline-none"
+                      />
+                    </div>
+                    <div className="bg-white px-3.5 py-2 rounded-xl border border-purple-200 flex items-center justify-between gap-2">
+                      <div>
+                        <span className="text-[10px] font-bold text-slate-400 uppercase block">Exact Schedule</span>
+                        <span className="text-xs font-black text-purple-900">
+                          {calcDays} Days {calcEndDate ? `• Ends ${calcEndDate}` : ''}
+                        </span>
+                      </div>
+                      {calcEndDate && (
+                        <button
+                          type="button"
+                          onClick={() => navigator.clipboard?.writeText(calcEndDate)}
+                          className="text-[10px] font-extrabold px-2 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 cursor-pointer"
+                          title="Copy End Date (YYYY-MM-DD)"
+                        >
+                          Copy
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Sub-Tabs: Pill Navigation */}
               <div className="flex bg-slate-100/90 p-1.5 rounded-2xl w-fit mb-6 border border-slate-200/80 shadow-inner">
@@ -3338,8 +3477,33 @@ const AdminDashboard = () => {
                         </div>
                         <form onSubmit={handleSaveSchedule} className="space-y-4">
                           <div>
-                            <label className="block text-xs font-bold text-slate-700 mb-1.5">Internship Duration</label>
-                            <select
+                            <div className="flex items-center justify-between mb-1.5">
+                              <label className="block text-xs font-bold text-slate-700">Internship Duration</label>
+                              <div className="flex items-center gap-1">
+                                {[15, 30, 45, 60, 90].map((d) => (
+                                  <button
+                                    key={d}
+                                    type="button"
+                                    onClick={() => {
+                                      const val = `${d} Days`;
+                                      setCustomDurationInput(val);
+                                      if (customStartInput) {
+                                        try {
+                                          setCustomEndInput(computeInclusiveEndDate(customStartInput, val));
+                                        } catch (_) {}
+                                      }
+                                    }}
+                                    className="px-1.5 py-0.5 text-[10px] font-extrabold rounded bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 cursor-pointer"
+                                  >
+                                    {d}D
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                            <input
+                              type="text"
+                              list="schedule-duration-presets"
+                              required
                               value={customDurationInput}
                               onChange={(e) => {
                                 setCustomDurationInput(e.target.value);
@@ -3349,14 +3513,16 @@ const AdminDashboard = () => {
                                   } catch (_) {}
                                 }
                               }}
+                              placeholder="e.g. 30 Days"
                               className="w-full px-3.5 py-2.5 text-xs font-bold rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 bg-white text-slate-900"
-                            >
-                              <option value="15 Days">15 Days</option>
-                              <option value="30 Days">30 Days (1 Month)</option>
-                              <option value="45 Days">45 Days</option>
-                              <option value="60 Days">60 Days (2 Months)</option>
-                              <option value="90 Days">90 Days (3 Months)</option>
-                            </select>
+                            />
+                            <datalist id="schedule-duration-presets">
+                              <option value="15 Days" />
+                              <option value="30 Days" />
+                              <option value="45 Days" />
+                              <option value="60 Days" />
+                              <option value="90 Days" />
+                            </datalist>
                           </div>
                           <div>
                             <label className="block text-xs font-bold text-slate-700 mb-1.5">Start Date</label>
@@ -3376,12 +3542,26 @@ const AdminDashboard = () => {
                             />
                           </div>
                           <div>
-                            <label className="block text-xs font-bold text-slate-700 mb-1.5">End Date (Auto-calculated / Editable)</label>
+                            <div className="flex items-center justify-between mb-1.5">
+                              <label className="block text-xs font-bold text-slate-700">End Date (Auto-syncs Duration)</label>
+                              {computeInclusiveDaysBetween(customStartInput, customEndInput) && (
+                                <span className="text-[10px] font-extrabold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-full border border-purple-200">
+                                  Inclusive: {computeInclusiveDaysBetween(customStartInput, customEndInput)} Days
+                                </span>
+                              )}
+                            </div>
                             <input
                               type="date"
                               required
                               value={customEndInput}
-                              onChange={(e) => setCustomEndInput(e.target.value)}
+                              onChange={(e) => {
+                                const nextEnd = e.target.value;
+                                setCustomEndInput(nextEnd);
+                                const days = computeInclusiveDaysBetween(customStartInput, nextEnd);
+                                if (days) {
+                                  setCustomDurationInput(`${days} Days`);
+                                }
+                              }}
                               className="w-full px-3.5 py-2.5 text-xs font-medium rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 bg-white text-slate-900"
                             />
                           </div>
