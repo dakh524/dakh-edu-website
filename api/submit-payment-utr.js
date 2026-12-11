@@ -55,6 +55,12 @@ async function handleStudentLogin(req, res) {
       });
     }
 
+    if (studentMatch.status === 'Completed' && !studentMatch.auth_id) {
+      return res.status(403).json({
+        error: 'Your internship is completed and portal access has been archived. You can download and verify your certificate anytime on the Internship page.'
+      });
+    }
+
     if (studentMatch.end_date && new Date() > new Date(studentMatch.end_date)) {
       return res.status(403).json({
         error: 'Your internship access has automatically expired. Please contact DAKH Edu Solutions.'
@@ -147,6 +153,86 @@ async function handleStudentLogin(req, res) {
   }
 }
 
+async function handleGrowthPartnerRegister(req, res) {
+  const { fullName = '', college = '', phone = '', email = '', password = '' } = req.body || {};
+  const cleanName = typeof fullName === 'string' ? fullName.trim() : '';
+  const cleanCollege = typeof college === 'string' ? college.trim() : '';
+  const cleanPhone = typeof phone === 'string' ? phone.trim() : '';
+  const phoneDigits = cleanPhone.replace(/\D/g, '');
+  const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  const cleanPassword = typeof password === 'string' ? password : '';
+
+  if (!cleanName) return res.status(400).json({ error: 'Please enter your full name.' });
+  if (!cleanCollege) return res.status(400).json({ error: 'Please enter your college or institution.' });
+  if (phoneDigits.length < 10) return res.status(400).json({ error: 'Please enter a valid 10-digit mobile number.' });
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return res.status(400).json({ error: 'Please enter a valid Gmail address.' });
+  }
+  if (cleanPassword.length < 6) {
+    return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+  }
+
+  const rl = checkRateLimit(`gp-register:${getClientIp(req)}`, 8, 60_000);
+  if (!rl.allowed) {
+    return res.status(429).json({
+      error: `Too many registration attempts. Please retry in ${rl.retryAfterSec}s.`
+    });
+  }
+
+  // Prevent registering with protected admin emails
+  const protectedAdmins = [
+    process.env.VITE_ADMIN_EMAIL,
+    'ceo@dakhedusolutions.in',
+    'dakhedusolution@gmail.com',
+    'admin@dakhedusolutions.in'
+  ]
+    .filter(Boolean)
+    .map((e) => e.trim().toLowerCase());
+  if (protectedAdmins.includes(cleanEmail)) {
+    return res.status(400).json({ error: 'This email address cannot be registered as a Growth Partner.' });
+  }
+
+  try {
+    const { data, error } = await supabaseAdmin.auth.admin.createUser({
+      email: cleanEmail,
+      password: cleanPassword,
+      email_confirm: true,
+      user_metadata: {
+        full_name: cleanName,
+        college: cleanCollege,
+        phone: cleanPhone,
+        role: 'growth_partner',
+        partner_status: 'Pending',
+        registered_at: new Date().toISOString()
+      }
+    });
+
+    if (error) {
+      if (/already|exists|registered/i.test(error.message || '')) {
+        return res.status(409).json({
+          error: 'An account with this Gmail already exists. Please sign in or contact +91 877 831 7180.'
+        });
+      }
+      throw error;
+    }
+
+    return res.status(200).json({
+      success: true,
+      partner: {
+        id: data.user?.id,
+        fullName: cleanName,
+        college: cleanCollege,
+        phone: cleanPhone,
+        email: cleanEmail,
+        status: 'Pending'
+      }
+    });
+  } catch (err) {
+    console.error('[growth_partner_register] Error:', err);
+    return res.status(500).json({ error: err.message || 'Registration failed. Please try again.' });
+  }
+}
+
 /**
  * POST /api/submit-payment-utr
  *
@@ -181,6 +267,10 @@ export default async function handler(req, res) {
 
   if (req.body?.action === 'student_login') {
     return handleStudentLogin(req, res);
+  }
+
+  if (req.body?.action === 'growth_partner_register') {
+    return handleGrowthPartnerRegister(req, res);
   }
 
   const rl = checkRateLimit(`utr:${getClientIp(req)}`, 15, 60_000);

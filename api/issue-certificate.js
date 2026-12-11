@@ -9,6 +9,10 @@ import {
   validateCertificateEligibility,
   evaluateDualCertificateEligibility
 } from './_lib/certificateUtils.js';
+import {
+  buildAuthCleanupDryRunPreview,
+  executeSafeAuthCleanupForUser
+} from './_lib/authCleanup.js';
 
 async function loadInternEvidence(regId, student) {
   let approvedSubmissionsCount = 0;
@@ -120,6 +124,50 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       const regId = req.query?.id;
       const queryMode = (req.query?.mode || '').trim().toLowerCase();
+
+      // Mode: Read-only Dry-Run Preview of eligible completed intern Auth accounts
+      if (queryMode === 'auth_cleanup_preview') {
+        const previewData = await buildAuthCleanupDryRunPreview();
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(200).json({ success: true, ...previewData });
+      }
+
+      // Mode: List Growth Partners stored in Supabase Auth
+      if (queryMode === 'growth_partners_list') {
+        const allUsers = [];
+        let page = 1;
+        while (page <= 10) {
+          const { data: listData, error: listErr } = await supabaseAdmin.auth.admin.listUsers({
+            page,
+            perPage: 1000
+          });
+          if (listErr) throw listErr;
+          const batch = listData?.users || [];
+          allUsers.push(...batch);
+          if (batch.length < 1000) break;
+          page += 1;
+        }
+
+        const partners = allUsers
+          .filter((u) => String(u.user_metadata?.role || '').toLowerCase() === 'growth_partner')
+          .map((u) => ({
+            id: u.id,
+            fullName: u.user_metadata?.full_name || u.email,
+            college: u.user_metadata?.college || '—',
+            phone: u.user_metadata?.phone || '—',
+            email: u.email || '',
+            status: u.user_metadata?.partner_status || 'Approved',
+            registeredAt: u.user_metadata?.registered_at || u.created_at,
+            approvedAt: u.user_metadata?.approved_at || null,
+            lastSignInAt: u.last_sign_in_at || null
+          }))
+          .sort((a, b) => new Date(b.registeredAt || 0) - new Date(a.registeredAt || 0));
+
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(200).json({ success: true, partners });
+      }
 
       if (!regId) {
         res.setHeader('Content-Type', 'application/json');
@@ -259,6 +307,166 @@ export default async function handler(req, res) {
         res.setHeader('X-Certificate-Warnings', encodeURIComponent(JSON.stringify(result.warnings)));
       }
       return res.status(200).send(result.pdfBuffer);
+    }
+
+    // =========================================================================
+    // POST: Auth Cleanup Actions (Dry-Run | Execute Selected | Retry Failed)
+    // =========================================================================
+    const rawBody = req.body || {};
+    if (rawBody.action === 'auth_cleanup_dry_run') {
+      const previewData = await buildAuthCleanupDryRunPreview();
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(200).json({ success: true, ...previewData });
+    }
+
+    if (rawBody.action === 'auth_cleanup_execute') {
+      res.setHeader('Content-Type', 'application/json');
+      if (rawBody.confirmDryRunReviewed !== true) {
+        return res.status(400).json({
+          success: false,
+          error: 'Safety check: Dry-run preview must be reviewed and confirmed before deleting any Auth account.'
+        });
+      }
+
+      const targetIds = Array.isArray(rawBody.authUserIds)
+        ? rawBody.authUserIds.filter(Boolean)
+        : rawBody.authUserId
+          ? [rawBody.authUserId]
+          : [];
+
+      if (targetIds.length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'Missing authUserId or authUserIds to clean up.'
+        });
+      }
+
+      if (targetIds.length > 25) {
+        return res.status(400).json({
+          success: false,
+          error: 'Safety batch limit: at most 25 reviewed accounts may be cleaned per request.'
+        });
+      }
+
+      const results = [];
+      for (const uid of targetIds) {
+        const outcome = await executeSafeAuthCleanupForUser({
+          authUserId: uid,
+          triggeredBy: user.email || 'admin'
+        });
+        results.push({ authUserId: uid, ...outcome });
+      }
+
+      const deletedCount = results.filter((r) => r.status === 'deleted').length;
+      const skippedCount = results.filter((r) => r.status === 'skipped').length;
+      const failedCount = results.filter((r) => r.status === 'failed').length;
+
+      return res.status(200).json({
+        success: failedCount === 0,
+        summary: { deletedCount, skippedCount, failedCount },
+        results
+      });
+    }
+
+    if (rawBody.action === 'auth_cleanup_retry') {
+      res.setHeader('Content-Type', 'application/json');
+      const targetUid = rawBody.authUserId;
+      if (!targetUid) {
+        return res.status(400).json({ success: false, error: 'Missing authUserId for retry.' });
+      }
+
+      const outcome = await executeSafeAuthCleanupForUser({
+        authUserId: targetUid,
+        triggeredBy: user.email || 'admin',
+        existingLogId: rawBody.logId || null,
+        previousAttempts: Number(rawBody.previousAttempts || 1)
+      });
+
+      return res.status(outcome.success ? 200 : 400).json(outcome);
+    }
+
+    // =========================================================================
+    // POST: Growth Partner Admin Management (Approve | Remove from Supabase Auth)
+    // =========================================================================
+    if (rawBody.action === 'growth_partner_approve') {
+      res.setHeader('Content-Type', 'application/json');
+      const targetUid = rawBody.authUserId;
+      if (!targetUid) {
+        return res.status(400).json({ success: false, error: 'Missing authUserId.' });
+      }
+
+      const { data: userRes, error: getErr } = await supabaseAdmin.auth.admin.getUserById(targetUid);
+      if (getErr || !userRes?.user) {
+        return res.status(404).json({ success: false, error: 'Growth Partner account not found.' });
+      }
+
+      const existingMeta = userRes.user.user_metadata || {};
+      if (String(existingMeta.role || '').toLowerCase() !== 'growth_partner') {
+        return res.status(400).json({ success: false, error: 'Target user is not a Growth Partner.' });
+      }
+
+      const { error: updErr } = await supabaseAdmin.auth.admin.updateUserById(targetUid, {
+        email_confirm: true,
+        user_metadata: {
+          ...existingMeta,
+          partner_status: 'Approved',
+          approved_at: new Date().toISOString(),
+          approved_by: user.email || 'admin'
+        }
+      });
+
+      if (updErr) {
+        return res.status(500).json({ success: false, error: updErr.message || 'Failed to approve partner.' });
+      }
+
+      return res.status(200).json({
+        success: true,
+        message: `Approved Growth Partner ${existingMeta.full_name || userRes.user.email}.`
+      });
+    }
+
+    if (rawBody.action === 'growth_partner_remove') {
+      res.setHeader('Content-Type', 'application/json');
+      const targetUid = rawBody.authUserId;
+      if (!targetUid) {
+        return res.status(400).json({ success: false, error: 'Missing authUserId.' });
+      }
+
+      const { data: userRes, error: getErr } = await supabaseAdmin.auth.admin.getUserById(targetUid);
+      if (getErr || !userRes?.user) {
+        return res.status(404).json({ success: false, error: 'Growth Partner account not found.' });
+      }
+
+      const targetEmail = (userRes.user.email || '').trim().toLowerCase();
+      const targetRole = String(userRes.user.user_metadata?.role || '').toLowerCase();
+
+      // Strict guard: never delete an Admin or non-Growth Partner account via this action
+      if (allowedAdmins.map((e) => e.toLowerCase()).includes(targetEmail) || targetRole !== 'growth_partner') {
+        return res.status(403).json({
+          success: false,
+          error: 'Forbidden: Only Growth Partner accounts can be removed from this section.'
+        });
+      }
+
+      // Defense-in-depth: unlink any accidental students.auth_id before deleting Auth user
+      await supabaseAdmin
+        .from('students')
+        .update({ auth_id: null })
+        .eq('auth_id', targetUid);
+
+      const { error: delErr } = await supabaseAdmin.auth.admin.deleteUser(targetUid);
+      if (delErr) {
+        return res.status(500).json({
+          success: false,
+          error: delErr.message || 'Failed to delete Growth Partner from Supabase Auth.'
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        message: `Removed Growth Partner ${targetEmail} completely from Supabase.`
+      });
     }
 
     // =========================================================================

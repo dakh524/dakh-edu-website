@@ -42,7 +42,11 @@ const WorkspaceLogin = () => {
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session?.user && session.user.user_metadata?.role === 'growth_partner') {
+      if (
+        session?.user &&
+        session.user.user_metadata?.role === 'growth_partner' &&
+        session.user.user_metadata?.partner_status !== 'Pending'
+      ) {
         setPartnerUser(session.user);
       }
     });
@@ -84,6 +88,14 @@ const WorkspaceLogin = () => {
         throw new Error('This portal is exclusively for DAKH Growth Partners.');
       }
 
+      // Guard: Pending Growth Partners must be verified and approved by DAKH Admin first
+      if (data?.user?.user_metadata?.partner_status === 'Pending') {
+        await supabase.auth.signOut();
+        throw new Error(
+          `Your Growth Partner registration is pending approval. Please share your details on WhatsApp (${WHATSAPP_APPROVAL_DISPLAY}) so our team can verify and approve your access.`
+        );
+      }
+
       setPartnerUser(data.user);
     } catch (err) {
       setError(err.message || 'Sign in failed. Check your credentials and try again.');
@@ -92,7 +104,7 @@ const WorkspaceLogin = () => {
     }
   };
 
-  const handleRegister = (e) => {
+  const handleRegister = async (e) => {
     e.preventDefault();
     resetMessages();
 
@@ -117,8 +129,38 @@ const WorkspaceLogin = () => {
       setError('Enter a valid Gmail address.');
       return;
     }
+    if (password.length < 6) {
+      setError('Password must be at least 6 characters.');
+      return;
+    }
 
-    setMode('register_done');
+    setLoading(true);
+    try {
+      const res = await fetch('/api/submit-payment-utr', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'growth_partner_register',
+          fullName: cleanName,
+          college: cleanCollege,
+          phone: phone.trim(),
+          email: cleanEmail,
+          password,
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Registration failed. Please try again.');
+      }
+
+      setPassword('');
+      setMode('register_done');
+    } catch (err) {
+      setError(err.message || 'Unable to save registration. Try again.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const buildPartnerWhatsAppUrl = () => {
@@ -528,11 +570,46 @@ const WorkspaceLogin = () => {
                         </div>
                       </div>
 
+                      <div>
+                        <label htmlFor="reg-password" className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Password
+                        </label>
+                        <div className="relative">
+                          <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            id="reg-password"
+                            type={showPassword ? 'text' : 'password'}
+                            required
+                            minLength={6}
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            placeholder="Create a password (min 6 characters)"
+                            className={`${inputBase} pr-11`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPassword((prev) => !prev)}
+                            className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                            aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          >
+                            {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                      </div>
+
                       <button
                         type="submit"
-                        className="w-full py-3.5 px-5 rounded-xl bg-[#6d28d9] hover:bg-[#5b21b6] active:bg-[#4c1d95] text-white font-bold text-sm shadow-[0_8px_20px_-6px_rgba(109,40,217,0.45)] transition-all flex items-center justify-center gap-2 cursor-pointer"
+                        disabled={loading}
+                        className="w-full py-3.5 px-5 rounded-xl bg-[#6d28d9] hover:bg-[#5b21b6] active:bg-[#4c1d95] disabled:opacity-60 text-white font-bold text-sm shadow-[0_8px_20px_-6px_rgba(109,40,217,0.45)] transition-all flex items-center justify-center gap-2 cursor-pointer"
                       >
-                        Register
+                        {loading ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            Registering...
+                          </>
+                        ) : (
+                          'Register'
+                        )}
                       </button>
                     </motion.form>
                   )}

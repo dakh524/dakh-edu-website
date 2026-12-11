@@ -10,6 +10,8 @@ import AnalyticsHub from '../components/AnalyticsHub';
 import EarningsManager from '../components/EarningsManager';
 import AdminPricingCoupons from '../components/AdminPricingCoupons';
 import AdminDocumentPreviewModal from '../components/AdminDocumentPreviewModal';
+import AdminAuthCleanupModal from '../components/AdminAuthCleanupModal';
+import AdminGrowthPartners from '../components/AdminGrowthPartners';
 import TeamStudentManager from '../components/TeamStudentManager';
 import { deduplicateRegistrations } from '../utils/registrationUtils';
 
@@ -28,6 +30,7 @@ const AdminDashboard = () => {
 
   // Built-in Duration Calculator state (inside Internship Management Hub)
   const [showDurationCalc, setShowDurationCalc] = useState(false);
+  const [showAuthCleanupModal, setShowAuthCleanupModal] = useState(false);
   const [calcStartDate, setCalcStartDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [calcDays, setCalcDays] = useState(30);
   const [calcEndDate, setCalcEndDate] = useState('');
@@ -1646,6 +1649,15 @@ const AdminDashboard = () => {
                 <span className="max-w-[190px] truncate">{session.user.email}</span>
               </div>
             )}
+            <button
+              type="button"
+              onClick={() => setShowAuthCleanupModal(true)}
+              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-purple-900/50 text-purple-200 hover:text-white font-bold text-xs border border-purple-500/30 transition-colors cursor-pointer"
+              title="Dry-run preview & safe Supabase Auth cleanup for completed interns"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5 text-purple-400" />
+              Auth Cleanup
+            </button>
             <a
               href="/"
               target="_blank"
@@ -1665,6 +1677,11 @@ const AdminDashboard = () => {
           </div>
         </div>
       </nav>
+
+      <AdminAuthCleanupModal
+        isOpen={showAuthCleanupModal}
+        onClose={() => setShowAuthCleanupModal(false)}
+      />
 
       {/* Main Content */}
       <div className="flex-grow max-w-[1500px] mx-auto w-full p-4 lg:p-6 flex flex-col md:flex-row gap-6">
@@ -1724,6 +1741,17 @@ const AdminDashboard = () => {
           >
             <GraduationCap className="w-4 h-4" />
             <span>Intern Management</span>
+          </button>
+          <button 
+            onClick={() => setActiveTab('growth-partners')}
+            className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl font-bold text-sm transition-all cursor-pointer ${
+              activeTab === 'growth-partners' 
+                ? 'bg-purple-600 text-white shadow-lg shadow-purple-600/25 border-transparent' 
+                : 'text-slate-600 hover:bg-white hover:text-slate-900 border border-transparent'
+            }`}
+          >
+            <Handshake className="w-4 h-4" />
+            <span>Growth Partners</span>
           </button>
           <button 
             onClick={() => setActiveTab('earnings')}
@@ -4407,6 +4435,12 @@ const AdminDashboard = () => {
           {activeTab === 'intern-management' && (
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
               <TeamStudentManager />
+            </motion.div>
+          )}
+
+          {activeTab === 'growth-partners' && (
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+              <AdminGrowthPartners />
             </motion.div>
           )}
 
