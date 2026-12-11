@@ -122,3 +122,33 @@ export function buildDailyRotatingLeaderboard(windowKey = 'all_time', realRows =
       ...row
     }));
 }
+
+/**
+ * Generates Today's Overall Growth Partner Referrals hourly trend (IST daily seed).
+ * Changes automatically every day at midnight IST while staying consistent all day.
+ */
+export function buildTodaysOverallReferralSeries() {
+  const seed = (getISTDateSeed() + 991) >>> 0;
+  const rand = mulberry32(seed);
+  const slots = ['9 AM', '11 AM', '1 PM', '3 PM', '5 PM', '7 PM', '9 PM'];
+  const curveWeights = [0.55, 0.85, 1.05, 0.95, 1.25, 1.45, 1.15];
+
+  const points = slots.map((label, i) => {
+    const base = 10 + rand() * 14;
+    const count = Math.max(6, Math.round(base * curveWeights[i]));
+    return { label, count };
+  });
+
+  const totalToday = points.reduce((sum, p) => sum + p.count, 0);
+  const directToday = Math.round(totalToday * (0.56 + rand() * 0.1));
+  const teamToday = Math.max(0, totalToday - directToday);
+  const maxVal = Math.max(...points.map((p) => p.count), 10);
+
+  return {
+    points,
+    totalToday,
+    directToday,
+    teamToday,
+    maxVal
+  };
+}

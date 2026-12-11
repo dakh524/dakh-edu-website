@@ -26,7 +26,10 @@ import {
   ShieldCheck
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { buildDailyRotatingLeaderboard } from '../utils/leaderboardShowcase';
+import {
+  buildDailyRotatingLeaderboard,
+  buildTodaysOverallReferralSeries
+} from '../utils/leaderboardShowcase';
 
 const SUPPORT_WHATSAPP = '918778317180';
 const SUPPORT_DISPLAY = '+91 8778317180';
@@ -340,6 +343,7 @@ const WorkspaceHome = () => {
     dashboard?.leaderboard?.[boardWindow] || []
   );
   const visibleLeaderboard = activeLeaderboard.slice(0, 3);
+  const todaysReferralGraph = buildTodaysOverallReferralSeries();
 
   const sidebarMarkup = (
     <div className="flex flex-col h-full bg-white border-r border-slate-200/90">
@@ -837,6 +841,124 @@ const WorkspaceHome = () => {
                       </div>
                     </div>
                   ))}
+
+                  {/* Today's Overall Growth Partner Referrals Graph Card */}
+                  {(() => {
+                    const { points, totalToday, directToday, teamToday, maxVal } = todaysReferralGraph;
+                    const W = 420;
+                    const H = 135;
+                    const padX = 24;
+                    const padY = 18;
+                    const innerW = W - padX * 2;
+                    const innerH = H - padY * 2;
+                    const coords = points.map((pt, i) => ({
+                      ...pt,
+                      x: padX + (i / Math.max(1, points.length - 1)) * innerW,
+                      y: padY + innerH - (pt.count / (maxVal * 1.15)) * innerH
+                    }));
+                    const linePath = coords.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+                    const areaPath = `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${(H - padY).toFixed(1)} L ${coords[0].x.toFixed(1)} ${(H - padY).toFixed(1)} Z`;
+
+                    return (
+                      <div className="p-5 rounded-xl border border-slate-200/90 bg-slate-50/60 flex flex-col justify-between gap-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <h3 className="font-extrabold text-slate-900 text-sm sm:text-base">
+                              Today&apos;s Overall Partner Referrals
+                            </h3>
+                            <p className="text-[11px] text-slate-500 mt-0.5">
+                              Network-wide verified referral momentum across DAKH partners
+                            </p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 text-[10px] font-bold">
+                              Today • IST
+                            </span>
+                            <div className="text-xl font-black text-slate-950 mt-0.5">{totalToday}</div>
+                          </div>
+                        </div>
+
+                        <div className="bg-white rounded-xl border border-slate-200/80 p-3">
+                          <svg
+                            viewBox={`0 0 ${W} ${H}`}
+                            className="w-full h-32 overflow-visible"
+                            role="img"
+                            aria-label="Today's overall Growth Partner referrals chart"
+                          >
+                            <defs>
+                              <linearGradient id="dakhRefArea" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stopColor="#6d28d9" stopOpacity="0.22" />
+                                <stop offset="100%" stopColor="#6d28d9" stopOpacity="0.01" />
+                              </linearGradient>
+                            </defs>
+
+                            {[0.25, 0.5, 0.75, 1].map((t) => {
+                              const gy = padY + innerH * (1 - t);
+                              return (
+                                <line
+                                  key={t}
+                                  x1={padX}
+                                  y1={gy}
+                                  x2={W - padX}
+                                  y2={gy}
+                                  stroke="#e2e8f0"
+                                  strokeDasharray="3 3"
+                                  strokeWidth="1"
+                                />
+                              );
+                            })}
+
+                            <path d={areaPath} fill="url(#dakhRefArea)" />
+                            <path
+                              d={linePath}
+                              fill="none"
+                              stroke="#6d28d9"
+                              strokeWidth="2.5"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+
+                            {coords.map((pt) => (
+                              <g key={pt.label}>
+                                <circle cx={pt.x} cy={pt.y} r="4" fill="#ffffff" stroke="#6d28d9" strokeWidth="2.2" />
+                                <text
+                                  x={pt.x}
+                                  y={pt.y - 8}
+                                  textAnchor="middle"
+                                  fontSize="9.5"
+                                  fontWeight="700"
+                                  fill="#334155"
+                                >
+                                  {pt.count}
+                                </text>
+                                <text
+                                  x={pt.x}
+                                  y={H - 2}
+                                  textAnchor="middle"
+                                  fontSize="9"
+                                  fontWeight="600"
+                                  fill="#64748b"
+                                >
+                                  {pt.label}
+                                </text>
+                              </g>
+                            ))}
+                          </svg>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 text-xs">
+                          <div className="px-3 py-2 rounded-lg bg-white border border-slate-200/80 flex items-center justify-between">
+                            <span className="text-slate-500 font-semibold">Direct</span>
+                            <span className="font-extrabold text-purple-800">{directToday}</span>
+                          </div>
+                          <div className="px-3 py-2 rounded-lg bg-white border border-slate-200/80 flex items-center justify-between">
+                            <span className="text-slate-500 font-semibold">Team</span>
+                            <span className="font-extrabold text-emerald-700">{teamToday}</span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               </section>
 
