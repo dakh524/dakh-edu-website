@@ -1609,25 +1609,60 @@ const AdminDashboard = () => {
   return (
     <div className="min-h-screen bg-slate-100/70 flex flex-col font-sans">
       {/* Admin Navbar */}
-      <nav className="bg-slate-900 text-white px-6 py-3.5 shadow-md sticky top-0 z-40 border-b border-slate-800">
-        <div className="max-w-[1500px] mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-3.5">
-            <div className="w-10 h-10 bg-gradient-to-tr from-purple-600 to-indigo-500 rounded-xl flex items-center justify-center font-black text-white text-xl shadow-md shadow-purple-500/20">D</div>
-            <div>
-              <h1 className="font-extrabold text-base tracking-tight text-white flex items-center gap-2">
-                DAKH Admin Portal
-                <span className="text-[10px] font-bold uppercase tracking-wider bg-purple-500/20 text-purple-300 px-2 py-0.5 rounded-md border border-purple-500/30">Official</span>
+      <nav className="bg-slate-950/95 backdrop-blur-md text-white sticky top-0 z-40 border-b border-purple-500/20 shadow-lg">
+        <div className="h-1 w-full bg-gradient-to-r from-[#620866] via-purple-500 to-orange-500" />
+        <div className="max-w-[1500px] mx-auto px-5 sm:px-6 py-3 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-white p-1.5 flex items-center justify-center shadow-md shadow-purple-500/20 ring-2 ring-purple-500/30 shrink-0">
+              <img
+                src="/favicon.png"
+                alt="DAKH Logo"
+                className="w-full h-full object-contain"
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
+              />
+            </div>
+            <div className="min-w-0">
+              <h1 className="font-black text-base sm:text-lg tracking-tight text-white flex items-center gap-2 flex-wrap">
+                <span className="bg-gradient-to-r from-white via-purple-100 to-orange-200 bg-clip-text text-transparent">
+                  DAKH EDU SOLUTIONS
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider bg-gradient-to-r from-purple-600/30 to-orange-500/30 text-purple-200 px-2.5 py-0.5 rounded-full border border-purple-400/30">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  Admin Console
+                </span>
               </h1>
-              <p className="text-[11px] text-slate-400 font-medium">Internal Management & Operations</p>
+              <p className="text-[11px] text-slate-400 font-medium truncate">
+                Internships • Certificates • Live Pricing • Operations
+              </p>
             </div>
           </div>
-          <button 
-            onClick={handleLogout}
-            className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white px-4 py-2 rounded-xl font-bold transition-all text-xs border border-slate-700 shadow-sm"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Sign Out
-          </button>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            {session?.user?.email && (
+              <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-semibold text-slate-300">
+                <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                <span className="max-w-[190px] truncate">{session.user.email}</span>
+              </div>
+            )}
+            <a
+              href="/"
+              target="_blank"
+              rel="noreferrer"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white font-bold text-xs border border-slate-800 transition-colors"
+            >
+              <ExternalLink className="w-3.5 h-3.5 text-purple-400" />
+              Live Site
+            </a>
+            <button 
+              onClick={handleLogout}
+              className="flex items-center gap-2 bg-slate-900 hover:bg-rose-600/20 text-slate-200 hover:text-rose-200 px-4 py-2 rounded-xl font-bold transition-all text-xs border border-slate-700 hover:border-rose-500/40 shadow-sm cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Sign Out
+            </button>
+          </div>
         </div>
       </nav>
 
