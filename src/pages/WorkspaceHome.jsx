@@ -343,7 +343,27 @@ const WorkspaceHome = () => {
     dashboard?.leaderboard?.[boardWindow] || []
   );
   const visibleLeaderboard = activeLeaderboard.slice(0, 3);
-  const todaysReferralGraph = buildTodaysOverallReferralSeries();
+
+  // Blend real-time referrals recorded today (IST) into Today's Overall Partner Referrals graph
+  const todayIST = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(new Date());
+  const realTodayRefs = (dashboard?.referrals || []).filter((r) => {
+    if (!r?.createdAt) return false;
+    const refDay = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date(r.createdAt));
+    return refDay === todayIST;
+  });
+  const realTodayDirect = realTodayRefs.filter((r) => r.referralType === 'direct').length;
+  const realTodayTeam = realTodayRefs.filter((r) => r.referralType === 'team').length;
+  const todaysReferralGraph = buildTodaysOverallReferralSeries(realTodayDirect, realTodayTeam);
 
   const sidebarMarkup = (
     <div className="flex flex-col h-full bg-white border-r border-slate-200/90">

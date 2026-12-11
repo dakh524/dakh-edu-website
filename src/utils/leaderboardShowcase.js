@@ -124,13 +124,14 @@ export function buildDailyRotatingLeaderboard(windowKey = 'all_time', realRows =
 }
 
 /**
- * Generates Today's Overall Growth Partner Referrals hourly trend (IST daily seed).
- * Changes automatically every day at midnight IST while staying consistent all day.
+ * Generates Today's Overall Growth Partner Referrals hourly trend (IST daily seed)
+ * blended seamlessly with real-time referrals recorded today.
  */
-export function buildTodaysOverallReferralSeries() {
+export function buildTodaysOverallReferralSeries(realTodayDirect = 0, realTodayTeam = 0) {
   const seed = (getISTDateSeed() + 991) >>> 0;
   const rand = mulberry32(seed);
   const slots = ['9 AM', '11 AM', '1 PM', '3 PM', '5 PM', '7 PM', '9 PM'];
+  const slotHours = [9, 11, 13, 15, 17, 19, 21];
   const curveWeights = [0.55, 0.85, 1.05, 0.95, 1.25, 1.45, 1.15];
 
   const points = slots.map((label, i) => {
@@ -139,9 +140,31 @@ export function buildTodaysOverallReferralSeries() {
     return { label, count };
   });
 
-  const totalToday = points.reduce((sum, p) => sum + p.count, 0);
-  const directToday = Math.round(totalToday * (0.56 + rand() * 0.1));
-  const teamToday = Math.max(0, totalToday - directToday);
+  // Add real-time user referrals from today into the current IST time slot
+  const liveDirect = Math.max(0, Number(realTodayDirect || 0));
+  const liveTeam = Math.max(0, Number(realTodayTeam || 0));
+  const liveTotal = liveDirect + liveTeam;
+
+  if (liveTotal > 0) {
+    const istHour = Number(
+      new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Kolkata',
+        hour: '2-digit',
+        hour12: false
+      }).format(new Date())
+    );
+    let targetIdx = slotHours.findIndex((h) => istHour <= h);
+    if (targetIdx === -1) targetIdx = points.length - 1;
+    points[targetIdx].count += liveTotal;
+  }
+
+  const baseTotal = points.reduce((sum, p) => sum + p.count, 0) - liveTotal;
+  const baseDirect = Math.round(baseTotal * (0.56 + rand() * 0.1));
+  const baseTeam = Math.max(0, baseTotal - baseDirect);
+
+  const directToday = baseDirect + liveDirect;
+  const teamToday = baseTeam + liveTeam;
+  const totalToday = directToday + teamToday;
   const maxVal = Math.max(...points.map((p) => p.count), 10);
 
   return {
@@ -149,6 +172,7 @@ export function buildTodaysOverallReferralSeries() {
     totalToday,
     directToday,
     teamToday,
+    liveTotal,
     maxVal
   };
 }
