@@ -45,9 +45,8 @@ const WorkspaceHome = () => {
   const [toast, setToast] = useState(null);
   const [copiedKey, setCopiedKey] = useState('');
 
-  // Leaderboard window & expand toggle
+  // Leaderboard window (shows daily-rotating Top 3)
   const [boardWindow, setBoardWindow] = useState('monthly'); // 'weekly' | 'monthly' | 'all_time'
-  const [showAllBoard, setShowAllBoard] = useState(false);
 
   // Withdrawal form
   const [withdrawAmount, setWithdrawAmount] = useState('');
@@ -340,7 +339,7 @@ const WorkspaceHome = () => {
     boardWindow,
     dashboard?.leaderboard?.[boardWindow] || []
   );
-  const visibleLeaderboard = showAllBoard ? activeLeaderboard : activeLeaderboard.slice(0, 15);
+  const visibleLeaderboard = activeLeaderboard.slice(0, 3);
 
   const sidebarMarkup = (
     <div className="flex flex-col h-full bg-white border-r border-slate-200/90">
@@ -1292,32 +1291,30 @@ const WorkspaceHome = () => {
                               key={`${row.partnerCode}-${row.rank}`}
                               className={row.partnerCode === referralCode ? 'bg-purple-50/60' : ''}
                             >
-                              <td className="py-2.5 pr-4 font-black text-slate-900">#{row.rank}</td>
-                              <td className="py-2.5 pr-4">
+                              <td className="py-3 pr-4 font-black text-slate-900">
+                                <span
+                                  className={`inline-flex items-center justify-center w-7 h-7 rounded-lg text-xs font-black ${
+                                    row.rank === 1
+                                      ? 'bg-amber-100 text-amber-800'
+                                      : row.rank === 2
+                                        ? 'bg-slate-200 text-slate-800'
+                                        : 'bg-orange-100 text-orange-800'
+                                  }`}
+                                >
+                                  #{row.rank}
+                                </span>
+                              </td>
+                              <td className="py-3 pr-4">
                                 <span className="font-bold text-slate-900">{row.displayName}</span>
                                 <span className="ml-2 font-mono text-[11px] text-slate-500">{row.partnerCode}</span>
                               </td>
-                              <td className="py-2.5 pr-4 text-right text-slate-700">{row.directReferrals}</td>
-                              <td className="py-2.5 pr-4 text-right text-slate-700">{row.teamReferrals}</td>
-                              <td className="py-2.5 text-right font-extrabold text-purple-800">{row.totalReferrals}</td>
+                              <td className="py-3 pr-4 text-right text-slate-700">{row.directReferrals}</td>
+                              <td className="py-3 pr-4 text-right text-slate-700">{row.teamReferrals}</td>
+                              <td className="py-3 text-right font-extrabold text-purple-800">{row.totalReferrals}</td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
-                      {activeLeaderboard.length > 15 && (
-                        <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                          <span className="text-slate-500">
-                            Showing {visibleLeaderboard.length} of {activeLeaderboard.length} partners (refreshes daily)
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setShowAllBoard((prev) => !prev)}
-                            className="font-bold text-purple-700 hover:text-purple-900 cursor-pointer"
-                          >
-                            {showAllBoard ? 'Show Top 15' : `View All ${activeLeaderboard.length} Partners`}
-                          </button>
-                        </div>
-                      )}
                     </div>
                   )}
                 </div>
