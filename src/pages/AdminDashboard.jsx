@@ -12,6 +12,7 @@ import AdminPricingCoupons from '../components/AdminPricingCoupons';
 import AdminDocumentPreviewModal from '../components/AdminDocumentPreviewModal';
 import AdminAuthCleanupModal from '../components/AdminAuthCleanupModal';
 import AdminGrowthPartners from '../components/AdminGrowthPartners';
+import AdminSalesHub from '../components/AdminSalesHub';
 import TeamStudentManager from '../components/TeamStudentManager';
 import { deduplicateRegistrations } from '../utils/registrationUtils';
 
@@ -1752,6 +1753,17 @@ const AdminDashboard = () => {
           >
             <Handshake className="w-4 h-4" />
             <span>Growth Partners</span>
+          </button>
+          <button 
+            onClick={() => setActiveTab('sales-hub')}
+            className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl font-bold text-sm transition-all cursor-pointer ${
+              activeTab === 'sales-hub' 
+                ? 'bg-purple-600 text-white shadow-lg shadow-purple-600/25 border-transparent' 
+                : 'text-slate-600 hover:bg-white hover:text-slate-900 border border-transparent'
+            }`}
+          >
+            <PhoneCall className="w-4 h-4" />
+            <span>Sales Hub</span>
           </button>
           <button 
             onClick={() => setActiveTab('earnings')}
@@ -4441,6 +4453,12 @@ const AdminDashboard = () => {
           {activeTab === 'growth-partners' && (
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
               <AdminGrowthPartners />
+            </motion.div>
+          )}
+
+          {activeTab === 'sales-hub' && (
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+              <AdminSalesHub />
             </motion.div>
           )}
 

@@ -1,0 +1,17 @@
+name = "steep-math-7862"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "dakh-sales-hub"
+database_id = "3f222ea5-ede5-4d7f-ad66-17165272ec8d"
+
+[vars]
+ALLOWED_ORIGINS = "https://www.dakhedusolutions.in,https://dakhedusolutions.in"
+ADMIN_EMAILS = "ceo@dakhedusolutions.in,dakhedusolution@gmail.com,admin@dakhedusolutions.in"
+
+# Set sensitive secrets via Cloudflare Dashboard or Wrangler CLI (NEVER commit secrets):
+#   wrangler secret put SUPABASE_URL
+#   wrangler secret put SUPABASE_ANON_KEY
+#   wrangler secret put SUPABASE_SERVICE_ROLE_KEY

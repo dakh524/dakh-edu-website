@@ -30,6 +30,7 @@ import {
   buildDailyRotatingLeaderboard,
   buildTodaysOverallReferralSeries
 } from '../utils/leaderboardShowcase';
+import WorkspaceSalesHub from '../components/WorkspaceSalesHub';
 
 const SUPPORT_WHATSAPP = '918778317180';
 const SUPPORT_DISPLAY = '+91 8778317180';
@@ -1183,6 +1184,9 @@ const WorkspaceHome = () => {
                   )}
                 </div>
               </section>
+
+              {/* 5.5 Sales Hub — Assigned Business Leads (Direct Cloudflare D1) */}
+              <WorkspaceSalesHub />
 
               {/* 6. Unified Wallet, Withdrawals & Immutable Ledger */}
               <section id="wallet-section" className="grid grid-cols-1 lg:grid-cols-12 gap-6">
