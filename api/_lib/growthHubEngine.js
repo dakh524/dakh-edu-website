@@ -743,7 +743,7 @@ function buildLeaderboard(allPartners = [], allAttributions = [], windowKey = 'a
         : 0;
 
   const stats = new Map();
-  for (const p of allPartners) {
+  for (const p of allPartners || []) {
     if (p.role !== WORKSPACE_ROLES.PARTNER || p.status !== PARTNER_STATUS.APPROVED) continue;
     stats.set(p.id, {
       partnerId: p.id,
@@ -755,7 +755,7 @@ function buildLeaderboard(allPartners = [], allAttributions = [], windowKey = 'a
     });
   }
 
-  for (const a of allAttributions) {
+  for (const a of allAttributions || []) {
     if (a.status !== 'Credited' || !a.partner_id) continue;
     const ts = new Date(a.credited_at || a.created_at || 0).getTime();
     if (cutoff > 0 && ts < cutoff) continue;
@@ -880,7 +880,16 @@ export async function loadGrowthHubDashboard(verifiedPartner, client = supabaseA
       .eq('partner_id', partnerDbId)
       .order('created_at', { ascending: false })
       .limit(30),
-    client.from('growth_partners').select('id, full_name, partner_code, role, status, parent_partner_id, manager_id, college'),
+    (async () => {
+      const first = await client
+        .from('growth_partners')
+        .select('id, full_name, partner_code, role, status, parent_partner_id, manager_id, college');
+      if (!first.error && Array.isArray(first.data)) return first;
+      const fallback = await client
+        .from('growth_partners')
+        .select('id, full_name, partner_code, role, status, parent_partner_id, college');
+      return { data: Array.isArray(fallback.data) ? fallback.data : [] };
+    })(),
     client
       .from('growth_referral_attributions')
       .select('id, partner_id, associate_id, referral_type, status, credited_at, created_at'),
