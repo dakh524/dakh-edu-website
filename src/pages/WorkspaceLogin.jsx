@@ -3,7 +3,6 @@ import { Link, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowLeft,
-  ChevronDown,
   Eye,
   EyeOff,
   Loader2,
@@ -13,24 +12,20 @@ import {
   LogOut,
   Users,
   GraduationCap,
-  Sparkles,
-  ShieldCheck,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
 const COLD_CALLING_PORTAL_URL = 'https://cold-calling-p6i61xt3q-dakh524s-projects.vercel.app/login';
 
-const ACCOUNT_TYPES = [
+const ROLES = [
   {
     value: 'growth_partner',
     label: 'Growth Partner',
-    description: 'Outreach, partnerships & referral workspace',
     icon: Users,
   },
   {
     value: 'intern',
-    label: 'Intern / Student',
-    description: 'LMS modules, projects & certificates',
+    label: 'Intern',
     icon: GraduationCap,
   },
 ];
@@ -40,7 +35,6 @@ const WorkspaceLogin = () => {
 
   const [mode, setMode] = useState('signin'); // 'signin' | 'register' | 'forgot'
   const [accountType, setAccountType] = useState('growth_partner');
-  const [dropdownOpen, setDropdownOpen] = useState(false);
 
   // Form states
   const [fullName, setFullName] = useState('');
@@ -55,14 +49,10 @@ const WorkspaceLogin = () => {
   const [successMsg, setSuccessMsg] = useState(null);
   const [partnerUser, setPartnerUser] = useState(null);
 
-  // Check if a Growth Partner is already signed in
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session?.user) {
-        const role = session.user.user_metadata?.role;
-        if (role === 'growth_partner') {
-          setPartnerUser(session.user);
-        }
+      if (session?.user && session.user.user_metadata?.role === 'growth_partner') {
+        setPartnerUser(session.user);
       }
     });
   }, []);
@@ -87,7 +77,6 @@ const WorkspaceLogin = () => {
 
     try {
       if (accountType === 'intern') {
-        // Secure server-side student login (supports Intern ID or Email)
         const res = await fetch('/api/submit-payment-utr', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -100,7 +89,7 @@ const WorkspaceLogin = () => {
 
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.success || !data.session?.access_token) {
-          throw new Error(data.error || 'Invalid Intern ID / Email or Password.');
+          throw new Error(data.error || 'Invalid Intern ID, email, or password.');
         }
 
         const { error: sessionErr } = await supabase.auth.setSession({
@@ -113,7 +102,6 @@ const WorkspaceLogin = () => {
         return;
       }
 
-      // Growth Partner Sign In via Supabase Auth
       const { data, error: authErr } = await supabase.auth.signInWithPassword({
         email: cleanIdentifier,
         password: cleanPassword,
@@ -123,17 +111,17 @@ const WorkspaceLogin = () => {
         throw new Error(authErr.message || 'Invalid email or password.');
       }
 
-      // Guard: Do not allow Admin accounts to sign in through Team Portal
+      // Guard: Admin accounts are strictly separated from Team Portal
       const adminEmail = (import.meta.env.VITE_ADMIN_EMAIL || '').toLowerCase();
       const signedEmail = (data?.user?.email || '').toLowerCase();
       if (signedEmail === 'ceo@dakhedusolutions.in' || (adminEmail && signedEmail === adminEmail)) {
         await supabase.auth.signOut();
-        throw new Error('This portal is for Growth Partners & Interns only.');
+        throw new Error('This workspace is for Growth Partners and Interns only.');
       }
 
       setPartnerUser(data.user);
     } catch (err) {
-      setError(err.message || 'Sign in failed. Please check your credentials.');
+      setError(err.message || 'Sign in failed. Check your credentials and try again.');
     } finally {
       setLoading(false);
     }
@@ -144,11 +132,11 @@ const WorkspaceLogin = () => {
     resetMessages();
 
     if (!fullName.trim()) {
-      setError('Please enter your full name.');
+      setError('Enter your full name to continue.');
       return;
     }
     if (!email.trim()) {
-      setError('Please enter a valid email address.');
+      setError('Enter a valid email address.');
       return;
     }
     if (password.length < 6) {
@@ -176,12 +164,12 @@ const WorkspaceLogin = () => {
       if (data?.session?.user) {
         setPartnerUser(data.session.user);
       } else {
-        setSuccessMsg('Account created! Please check your email inbox to verify your account, then sign in.');
+        setSuccessMsg('Account created. Check your email inbox to confirm your address, then sign in.');
         setMode('signin');
         setPassword('');
       }
     } catch (err) {
-      setError(err.message || 'Registration failed. Please try again.');
+      setError(err.message || 'Unable to create account. Try again.');
     } finally {
       setLoading(false);
     }
@@ -191,7 +179,7 @@ const WorkspaceLogin = () => {
     e.preventDefault();
     resetMessages();
     if (!email.trim()) {
-      setError('Please enter your registered email address.');
+      setError('Enter your registered email address.');
       return;
     }
 
@@ -201,9 +189,9 @@ const WorkspaceLogin = () => {
         redirectTo: `${window.location.origin}/workspace`,
       });
       if (resetErr) throw resetErr;
-      setSuccessMsg('Password reset link sent! Check your email inbox.');
+      setSuccessMsg('Reset link sent. Check your email inbox.');
     } catch (err) {
-      setError(err.message || 'Failed to send reset link.');
+      setError(err.message || 'Could not send reset link.');
     } finally {
       setLoading(false);
     }
@@ -216,132 +204,103 @@ const WorkspaceLogin = () => {
     resetMessages();
   };
 
-  const selectedAccount = ACCOUNT_TYPES.find((a) => a.value === accountType) || ACCOUNT_TYPES[0];
+  const inputClass =
+    'w-full px-4 py-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 placeholder-slate-400 text-sm font-medium focus:bg-white focus:border-purple-600 focus:ring-4 focus:ring-purple-600/10 focus:outline-none transition-all';
 
   return (
-    <div className="min-h-screen bg-[#15131a] text-white flex flex-col items-center justify-center p-4 sm:p-6 lg:p-10 relative overflow-hidden">
-      {/* Subtle Ambient Background Glows */}
-      <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="absolute -top-32 -left-24 w-[420px] h-[420px] rounded-full bg-purple-700/20 blur-[130px]" />
-        <div className="absolute -bottom-36 -right-24 w-[460px] h-[460px] rounded-full bg-violet-600/15 blur-[140px]" />
-      </div>
+    <div className="min-h-[100dvh] w-full bg-white grid grid-cols-1 lg:grid-cols-12">
+      {/* LEFT EDITORIAL PHOTO PANEL */}
+      <aside className="relative lg:col-span-6 xl:col-span-7 min-h-[260px] lg:min-h-[100dvh] bg-[#1a0b2e] overflow-hidden flex flex-col justify-between p-6 sm:p-10 lg:p-12">
+        {/* Full-Bleed Authentic Team Photograph */}
+        <img
+          src="/workspace-team.jpg"
+          alt="DAKH Workspace team collaborating"
+          className="absolute inset-0 w-full h-full object-cover object-center"
+        />
 
-      {/* Back to Home Link */}
-      <div className="w-full max-w-[1040px] mb-4 relative z-10 flex items-center justify-between">
-        <Link
-          to="/"
-          className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-gray-400 hover:text-white transition-colors bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 px-3.5 py-2 rounded-full"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Back to DAKH Home
-        </Link>
-        <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-purple-300/80">
-          <ShieldCheck className="w-4 h-4 text-purple-400" />
-          Encrypted Workspace Access
-        </span>
-      </div>
+        {/* Disciplined Editorial Scrim for Crisp Text Legibility */}
+        <div className="absolute inset-0 bg-gradient-to-t from-[#160828]/95 via-[#160828]/45 to-[#160828]/55" />
 
-      {/* Main Split-Screen Card */}
-      <motion.div
-        initial={{ opacity: 0, y: 18, scale: 0.99 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 0.45, ease: 'easeOut' }}
-        className="w-full max-w-[1040px] bg-[#211e27] border border-white/10 rounded-[28px] p-3 sm:p-4 shadow-[0_32px_90px_rgba(0,0,0,0.65)] relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-0"
-      >
-        {/* LEFT VISUAL PANEL */}
-        <div className="lg:col-span-6 bg-gradient-to-b from-[#231442] via-[#1c1036] to-[#170c2e] border border-white/[0.08] rounded-[22px] p-7 sm:p-9 flex flex-col justify-between relative overflow-hidden min-h-[380px] lg:min-h-[600px]">
-          {/* Soft corner highlight */}
-          <div className="pointer-events-none absolute -top-24 -right-24 w-64 h-64 rounded-full bg-purple-500/20 blur-3xl" />
-
-          {/* Brand Top */}
-          <div className="relative z-10">
-            <div className="flex items-center gap-3 mb-2">
-              <img
-                src="/dakh-logo.jpg"
-                alt="DAKH Logo"
-                className="w-9 h-9 rounded-xl object-cover border border-white/15 shadow-md"
-                onError={(e) => {
-                  e.currentTarget.style.display = 'none';
-                }}
-              />
-              <h1 className="text-2xl sm:text-[28px] font-extrabold text-white tracking-tight">
+        {/* Top Brand Identity */}
+        <div className="relative z-10 flex items-center justify-between">
+          <Link to="/" className="inline-flex items-center gap-3 group">
+            <img
+              src="/dakh-logo.jpg"
+              alt="DAKH Edu Solutions"
+              className="w-10 h-10 rounded-xl object-cover ring-1 ring-white/25 shadow-sm"
+              onError={(e) => {
+                e.currentTarget.style.display = 'none';
+              }}
+            />
+            <div>
+              <span className="block text-white font-extrabold text-lg tracking-tight leading-none">
                 DAKH Workspace
-              </h1>
-            </div>
-            <p className="text-purple-200/75 text-sm font-medium tracking-wide">
-              Learn. Build. Earn.
-            </p>
-          </div>
-
-          {/* Center Team Photo */}
-          <div className="relative z-10 my-7">
-            <div className="rounded-2xl overflow-hidden border border-white/15 shadow-[0_20px_50px_rgba(0,0,0,0.45)] aspect-[4/3] bg-[#2a1a4e]">
-              <img
-                src="/workspace-team.jpg"
-                alt="DAKH Workspace Team Collaborating"
-                className="w-full h-full object-cover"
-              />
-            </div>
-          </div>
-
-          {/* Bottom Headline */}
-          <div className="relative z-10">
-            <h2 className="text-2xl sm:text-[30px] font-extrabold text-white leading-[1.18] tracking-tight">
-              Together, we build a better future.
-            </h2>
-            <div className="mt-4 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-purple-200/80">
-              <span className="px-2.5 py-1 rounded-full bg-white/[0.06] border border-white/10">
-                Growth Partners
               </span>
-              <span className="px-2.5 py-1 rounded-full bg-white/[0.06] border border-white/10">
-                Intern Portal
-              </span>
-              <span className="px-2.5 py-1 rounded-full bg-white/[0.06] border border-white/10">
-                DAKH Ecosystem
+              <span className="block text-purple-200/85 text-xs font-medium mt-1">
+                Learn. Build. Earn.
               </span>
             </div>
-          </div>
+          </Link>
         </div>
 
-        {/* RIGHT FORM PANEL */}
-        <div className="lg:col-span-6 px-5 py-6 sm:px-10 sm:py-10 flex flex-col justify-center">
-          {/* Top Badge */}
-          <div className="mb-5">
-            <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-purple-500/15 border border-purple-400/25 text-purple-300 text-[11px] font-bold uppercase tracking-[0.14em]">
-              <Sparkles className="w-3.5 h-3.5" />
-              Team Portal
-            </span>
-          </div>
+        {/* Bottom Editorial Statement */}
+        <div className="relative z-10 max-w-lg mt-12 lg:mt-0">
+          <h1 className="text-2xl sm:text-4xl lg:text-[42px] font-extrabold text-white tracking-tight leading-[1.12]">
+            Together, we build a better future.
+          </h1>
+          <p className="text-slate-200/90 text-sm sm:text-base mt-3 leading-relaxed max-w-md">
+            One workspace for DAKH Growth Partners and Interns to collaborate, track progress, and deliver real impact.
+          </p>
+        </div>
+      </aside>
 
-          {/* Authenticated Growth Partner State */}
+      {/* RIGHT AUTHENTICATION PANEL */}
+      <main className="lg:col-span-6 xl:col-span-5 flex flex-col justify-between px-6 py-8 sm:px-12 lg:px-14 xl:px-16 bg-white">
+        {/* Top Navigation Row */}
+        <div className="flex items-center justify-between">
+          <Link
+            to="/"
+            className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-500 hover:text-slate-900 transition-colors"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Home
+          </Link>
+          <span className="text-xs font-semibold text-slate-400">
+            Team Portal
+          </span>
+        </div>
+
+        {/* Centered Form Area */}
+        <div className="w-full max-w-[400px] mx-auto my-auto py-8">
           {partnerUser ? (
             <motion.div
-              initial={{ opacity: 0, y: 10 }}
+              initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.2 }}
               className="space-y-6"
             >
               <div>
-                <h2 className="text-3xl font-extrabold text-white tracking-tight">
-                  Welcome, {partnerUser.user_metadata?.full_name || 'Growth Partner'}!
+                <div className="inline-flex items-center gap-2 text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full text-xs font-bold mb-4">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Signed in as Growth Partner
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+                  Welcome, {partnerUser.user_metadata?.full_name || 'Partner'}
                 </h2>
-                <p className="text-gray-400 text-sm mt-1.5">
-                  Signed in as <span className="text-purple-300 font-semibold">{partnerUser.email}</span>
+                <p className="text-slate-500 text-sm mt-1.5">
+                  {partnerUser.email}
                 </p>
               </div>
 
-              <div className="p-5 rounded-2xl bg-white/[0.04] border border-white/10 space-y-3">
-                <div className="flex items-center gap-2 text-emerald-400 text-xs font-bold uppercase tracking-wider">
-                  <CheckCircle2 className="w-4 h-4" />
-                  Growth Partner Session Active
-                </div>
-                <p className="text-sm text-gray-300 leading-relaxed">
-                  Launch the DAKH Outreach &amp; Cold Calling Workspace to manage leads, track conversions, and collaborate with the team.
+              <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
+                <p className="text-sm text-slate-600 leading-relaxed">
+                  Open the DAKH Outreach &amp; Cold Calling Workspace to manage leads, update follow-ups, and track conversions.
                 </p>
                 <a
                   href={COLD_CALLING_PORTAL_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="mt-2 w-full inline-flex items-center justify-center gap-2 bg-gradient-to-r from-[#8b3dff] to-[#7c2ae8] hover:from-[#9a52ff] hover:to-[#8b3dff] text-white font-bold text-sm py-3.5 px-5 rounded-xl shadow-lg shadow-purple-600/30 transition-all"
+                  className="w-full inline-flex items-center justify-center gap-2 bg-purple-700 hover:bg-purple-800 text-white font-bold text-sm py-3.5 px-5 rounded-xl shadow-sm transition-colors"
                 >
                   Open Growth Partner Workspace
                   <ExternalLink className="w-4 h-4" />
@@ -351,10 +310,10 @@ const WorkspaceLogin = () => {
               <button
                 type="button"
                 onClick={handleSignOut}
-                className="inline-flex items-center gap-2 text-xs font-semibold text-gray-400 hover:text-white transition-colors"
+                className="inline-flex items-center gap-2 text-sm font-semibold text-slate-500 hover:text-slate-900 transition-colors cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
-                Sign out of workspace
+                Sign out
               </button>
             </motion.div>
           ) : (
@@ -362,132 +321,121 @@ const WorkspaceLogin = () => {
               {mode === 'signin' && (
                 <motion.form
                   key="signin"
-                  initial={{ opacity: 0, x: 10 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: -10 }}
-                  transition={{ duration: 0.2 }}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.18 }}
                   onSubmit={handleSignIn}
                   className="space-y-5"
                 >
                   <div>
-                    <h2 className="text-3xl sm:text-[34px] font-extrabold text-white tracking-tight leading-tight">
-                      Welcome back!
+                    <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+                      Welcome back
                     </h2>
-                    <p className="text-gray-400 text-sm mt-1.5">
-                      Sign in to your DAKH workspace.
+                    <p className="text-slate-500 text-sm mt-1.5">
+                      Sign in to your DAKH workspace to continue.
                     </p>
                   </div>
 
+                  {/* Clean 2-Option Segmented Role Switcher (No Admin Login) */}
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-2">
+                      Account type
+                    </label>
+                    <div
+                      className="grid grid-cols-2 p-1 rounded-xl bg-slate-100 border border-slate-200/80"
+                      role="tablist"
+                      aria-label="Account type"
+                    >
+                      {ROLES.map((role) => {
+                        const Icon = role.icon;
+                        const active = accountType === role.value;
+                        return (
+                          <button
+                            key={role.value}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            onClick={() => {
+                              setAccountType(role.value);
+                              resetMessages();
+                            }}
+                            className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                              active
+                                ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/80'
+                                : 'text-slate-500 hover:text-slate-800'
+                            }`}
+                          >
+                            <Icon className={`w-4 h-4 ${active ? 'text-purple-700' : 'text-slate-400'}`} />
+                            {role.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   {error && (
-                    <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs sm:text-sm font-medium flex items-start gap-2.5">
-                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-400" />
+                    <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs sm:text-sm font-medium flex items-start gap-2.5">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
                       <span>{error}</span>
                     </div>
                   )}
 
                   {successMsg && (
-                    <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs sm:text-sm font-medium flex items-start gap-2.5">
-                      <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
+                    <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs sm:text-sm font-medium flex items-start gap-2.5">
+                      <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
                       <span>{successMsg}</span>
                     </div>
                   )}
 
-                  {/* Account Type Dropdown */}
-                  <div className="relative">
-                    <label className="block text-xs sm:text-sm font-semibold text-gray-300 mb-2">
-                      Account type
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setDropdownOpen((prev) => !prev)}
-                      className="w-full flex items-center justify-between px-4 py-3.5 rounded-full bg-white/[0.04] hover:bg-white/[0.06] border border-white/15 focus:border-purple-400 focus:outline-none text-sm font-medium text-white transition-colors"
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <selectedAccount.icon className="w-4 h-4 text-purple-400" />
-                        {selectedAccount.label}
-                      </span>
-                      <ChevronDown
-                        className={`w-4 h-4 text-gray-400 transition-transform duration-200 ${
-                          dropdownOpen ? 'rotate-180' : ''
-                        }`}
-                      />
-                    </button>
-
-                    {dropdownOpen && (
-                      <div className="absolute left-0 right-0 mt-2 rounded-2xl bg-[#2a2633] border border-white/15 shadow-2xl overflow-hidden z-30">
-                        {ACCOUNT_TYPES.map((option) => {
-                          const Icon = option.icon;
-                          const isSelected = option.value === accountType;
-                          return (
-                            <button
-                              key={option.value}
-                              type="button"
-                              onClick={() => {
-                                setAccountType(option.value);
-                                setDropdownOpen(false);
-                                resetMessages();
-                              }}
-                              className={`w-full px-4 py-3 text-left flex items-center gap-3 transition-colors ${
-                                isSelected
-                                  ? 'bg-purple-600/25 text-white'
-                                  : 'text-gray-300 hover:bg-white/[0.06]'
-                              }`}
-                            >
-                              <div
-                                className={`w-8 h-8 rounded-xl flex items-center justify-center ${
-                                  isSelected ? 'bg-purple-600 text-white' : 'bg-white/[0.06] text-purple-300'
-                                }`}
-                              >
-                                <Icon className="w-4 h-4" />
-                              </div>
-                              <div>
-                                <div className="text-sm font-semibold">{option.label}</div>
-                                <div className="text-[11px] text-gray-400">{option.description}</div>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Email / Intern ID */}
                   <div>
-                    <label className="block text-xs sm:text-sm font-semibold text-gray-300 mb-2">
+                    <label htmlFor="ws-email" className="block text-xs font-bold text-slate-700 mb-1.5">
                       {accountType === 'intern' ? 'Email address or Intern ID' : 'Email address'}
                     </label>
                     <input
+                      id="ws-email"
                       type={accountType === 'intern' ? 'text' : 'email'}
                       required
+                      autoComplete="username"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder={
                         accountType === 'intern'
-                          ? 'Enter your email or Intern ID'
-                          : 'Enter your email'
+                          ? 'name@example.com or DES/INT/...'
+                          : 'name@example.com'
                       }
-                      className="w-full px-4 py-3.5 rounded-full bg-white/[0.04] border border-white/15 focus:border-purple-400 focus:ring-2 focus:ring-purple-500/25 focus:outline-none text-sm text-white placeholder-gray-500 transition-all"
+                      className={inputClass}
                     />
                   </div>
 
-                  {/* Password */}
                   <div>
-                    <label className="block text-xs sm:text-sm font-semibold text-gray-300 mb-2">
-                      Password
-                    </label>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label htmlFor="ws-password" className="block text-xs font-bold text-slate-700">
+                        Password
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => switchMode('forgot')}
+                        className="text-xs font-semibold text-purple-700 hover:text-purple-900 transition-colors cursor-pointer"
+                      >
+                        Forgot password?
+                      </button>
+                    </div>
                     <div className="relative">
                       <input
+                        id="ws-password"
                         type={showPassword ? 'text' : 'password'}
                         required
+                        autoComplete="current-password"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Enter password"
-                        className="w-full pl-4 pr-11 py-3.5 rounded-full bg-white/[0.04] border border-white/15 focus:border-purple-400 focus:ring-2 focus:ring-purple-500/25 focus:outline-none text-sm text-white placeholder-gray-500 transition-all"
+                        placeholder="Enter your password"
+                        className={`${inputClass} pr-11`}
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword((prev) => !prev)}
-                        className="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white transition-colors"
+                        className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
                         aria-label={showPassword ? 'Hide password' : 'Show password'}
                       >
                         {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -495,22 +443,10 @@ const WorkspaceLogin = () => {
                     </div>
                   </div>
 
-                  {/* Forgot Password */}
-                  <div className="flex justify-end -mt-1">
-                    <button
-                      type="button"
-                      onClick={() => switchMode('forgot')}
-                      className="text-xs sm:text-sm font-medium text-gray-300 hover:text-purple-300 transition-colors"
-                    >
-                      Forgot password?
-                    </button>
-                  </div>
-
-                  {/* Submit Button */}
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-[#8b3dff] to-[#7c2ae8] hover:from-[#9a52ff] hover:to-[#8b3dff] disabled:opacity-60 text-white font-bold text-sm sm:text-base shadow-lg shadow-purple-600/30 hover:shadow-purple-600/45 transition-all flex items-center justify-center gap-2"
+                    className="w-full py-3.5 px-5 rounded-xl bg-purple-700 hover:bg-purple-800 active:bg-purple-900 disabled:opacity-60 text-white font-bold text-sm shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
                   >
                     {loading ? (
                       <>
@@ -518,21 +454,20 @@ const WorkspaceLogin = () => {
                         Signing in...
                       </>
                     ) : (
-                      'Sign In'
+                      'Sign in'
                     )}
                   </button>
 
-                  {/* Divider & Register Prompt */}
-                  <div className="pt-4 border-t border-white/10 text-center text-xs sm:text-sm text-gray-400">
+                  <div className="pt-4 border-t border-slate-100 text-center text-sm text-slate-500">
                     {accountType === 'growth_partner' ? (
                       <>
                         New Growth Partner?{' '}
                         <button
                           type="button"
                           onClick={() => switchMode('register')}
-                          className="text-white font-bold hover:text-purple-300 transition-colors"
+                          className="text-purple-700 font-bold hover:text-purple-900 transition-colors cursor-pointer"
                         >
-                          Register Now
+                          Register now
                         </button>
                       </>
                     ) : (
@@ -540,9 +475,9 @@ const WorkspaceLogin = () => {
                         New to DAKH Internships?{' '}
                         <Link
                           to="/apply-internship"
-                          className="text-white font-bold hover:text-purple-300 transition-colors"
+                          className="text-purple-700 font-bold hover:text-purple-900 transition-colors"
                         >
-                          Apply Now
+                          Apply now
                         </Link>
                       </>
                     )}
@@ -553,89 +488,94 @@ const WorkspaceLogin = () => {
               {mode === 'register' && (
                 <motion.form
                   key="register"
-                  initial={{ opacity: 0, x: 10 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: -10 }}
-                  transition={{ duration: 0.2 }}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.18 }}
                   onSubmit={handleRegister}
                   className="space-y-4"
                 >
                   <div>
-                    <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-                      Become a Growth Partner
+                    <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+                      Create partner account
                     </h2>
-                    <p className="text-gray-400 text-sm mt-1">
-                      Create your DAKH Workspace account to get started.
+                    <p className="text-slate-500 text-sm mt-1">
+                      Register as a DAKH Growth Partner to access the workspace.
                     </p>
                   </div>
 
                   {error && (
-                    <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs sm:text-sm font-medium flex items-start gap-2.5">
-                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-400" />
+                    <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs sm:text-sm font-medium flex items-start gap-2.5">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
                       <span>{error}</span>
                     </div>
                   )}
 
                   <div>
-                    <label className="block text-xs sm:text-sm font-semibold text-gray-300 mb-1.5">
-                      Full Name
+                    <label htmlFor="reg-name" className="block text-xs font-bold text-slate-700 mb-1.5">
+                      Full name
                     </label>
                     <input
+                      id="reg-name"
                       type="text"
                       required
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
-                      placeholder="Enter your full name"
-                      className="w-full px-4 py-3 rounded-full bg-white/[0.04] border border-white/15 focus:border-purple-400 focus:ring-2 focus:ring-purple-500/25 focus:outline-none text-sm text-white placeholder-gray-500"
+                      placeholder="Your full name"
+                      className={inputClass}
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs sm:text-sm font-semibold text-gray-300 mb-1.5">
+                    <label htmlFor="reg-email" className="block text-xs font-bold text-slate-700 mb-1.5">
                       Email address
                     </label>
                     <input
+                      id="reg-email"
                       type="email"
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="Enter your email"
-                      className="w-full px-4 py-3 rounded-full bg-white/[0.04] border border-white/15 focus:border-purple-400 focus:ring-2 focus:ring-purple-500/25 focus:outline-none text-sm text-white placeholder-gray-500"
+                      placeholder="name@example.com"
+                      className={inputClass}
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs sm:text-sm font-semibold text-gray-300 mb-1.5">
-                      Phone / WhatsApp Number
+                    <label htmlFor="reg-phone" className="block text-xs font-bold text-slate-700 mb-1.5">
+                      Phone / WhatsApp number
                     </label>
                     <input
+                      id="reg-phone"
                       type="tel"
                       required
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
-                      placeholder="e.g. 9876543210"
-                      className="w-full px-4 py-3 rounded-full bg-white/[0.04] border border-white/15 focus:border-purple-400 focus:ring-2 focus:ring-purple-500/25 focus:outline-none text-sm text-white placeholder-gray-500"
+                      placeholder="10-digit mobile number"
+                      className={inputClass}
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs sm:text-sm font-semibold text-gray-300 mb-1.5">
+                    <label htmlFor="reg-pass" className="block text-xs font-bold text-slate-700 mb-1.5">
                       Password
                     </label>
                     <div className="relative">
                       <input
+                        id="reg-pass"
                         type={showPassword ? 'text' : 'password'}
                         required
                         minLength={6}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Create a strong password (min 6 chars)"
-                        className="w-full pl-4 pr-11 py-3 rounded-full bg-white/[0.04] border border-white/15 focus:border-purple-400 focus:ring-2 focus:ring-purple-500/25 focus:outline-none text-sm text-white placeholder-gray-500"
+                        placeholder="At least 6 characters"
+                        className={`${inputClass} pr-11`}
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword((prev) => !prev)}
-                        className="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white"
+                        className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
                       >
                         {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
@@ -645,26 +585,26 @@ const WorkspaceLogin = () => {
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-[#8b3dff] to-[#7c2ae8] hover:from-[#9a52ff] hover:to-[#8b3dff] disabled:opacity-60 text-white font-bold text-sm sm:text-base shadow-lg shadow-purple-600/30 transition-all flex items-center justify-center gap-2"
+                    className="w-full py-3.5 px-5 rounded-xl bg-purple-700 hover:bg-purple-800 disabled:opacity-60 text-white font-bold text-sm shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
                   >
                     {loading ? (
                       <>
                         <Loader2 className="w-4 h-4 animate-spin" />
-                        Creating Account...
+                        Creating account...
                       </>
                     ) : (
-                      'Register Now'
+                      'Create partner account'
                     )}
                   </button>
 
-                  <div className="pt-3 border-t border-white/10 text-center text-xs sm:text-sm text-gray-400">
-                    Already have an account?{' '}
+                  <div className="pt-3 border-t border-slate-100 text-center text-sm text-slate-500">
+                    Already registered?{' '}
                     <button
                       type="button"
                       onClick={() => switchMode('signin')}
-                      className="text-white font-bold hover:text-purple-300 transition-colors"
+                      className="text-purple-700 font-bold hover:text-purple-900 transition-colors cursor-pointer"
                     >
-                      Sign In
+                      Sign in
                     </button>
                   </div>
                 </motion.form>
@@ -673,54 +613,55 @@ const WorkspaceLogin = () => {
               {mode === 'forgot' && (
                 <motion.form
                   key="forgot"
-                  initial={{ opacity: 0, x: 10 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: -10 }}
-                  transition={{ duration: 0.2 }}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.18 }}
                   onSubmit={handleForgotPassword}
                   className="space-y-5"
                 >
                   <div>
-                    <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-                      Reset your password
+                    <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+                      Reset password
                     </h2>
-                    <p className="text-gray-400 text-sm mt-1.5">
-                      Enter your email address and we&apos;ll send you a reset link.
+                    <p className="text-slate-500 text-sm mt-1.5">
+                      Enter your registered email and we&apos;ll send you a password reset link.
                     </p>
                   </div>
 
                   {error && (
-                    <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs sm:text-sm font-medium flex items-start gap-2.5">
-                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-400" />
+                    <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs sm:text-sm font-medium flex items-start gap-2.5">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
                       <span>{error}</span>
                     </div>
                   )}
 
                   {successMsg && (
-                    <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs sm:text-sm font-medium flex items-start gap-2.5">
-                      <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
+                    <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs sm:text-sm font-medium flex items-start gap-2.5">
+                      <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
                       <span>{successMsg}</span>
                     </div>
                   )}
 
                   <div>
-                    <label className="block text-xs sm:text-sm font-semibold text-gray-300 mb-2">
+                    <label htmlFor="reset-email" className="block text-xs font-bold text-slate-700 mb-1.5">
                       Registered email address
                     </label>
                     <input
+                      id="reset-email"
                       type="email"
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="Enter your email"
-                      className="w-full px-4 py-3.5 rounded-full bg-white/[0.04] border border-white/15 focus:border-purple-400 focus:ring-2 focus:ring-purple-500/25 focus:outline-none text-sm text-white placeholder-gray-500"
+                      placeholder="name@example.com"
+                      className={inputClass}
                     />
                   </div>
 
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-[#8b3dff] to-[#7c2ae8] hover:from-[#9a52ff] hover:to-[#8b3dff] disabled:opacity-60 text-white font-bold text-sm sm:text-base shadow-lg shadow-purple-600/30 transition-all flex items-center justify-center gap-2"
+                    className="w-full py-3.5 px-5 rounded-xl bg-purple-700 hover:bg-purple-800 disabled:opacity-60 text-white font-bold text-sm shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
                   >
                     {loading ? (
                       <>
@@ -728,18 +669,18 @@ const WorkspaceLogin = () => {
                         Sending link...
                       </>
                     ) : (
-                      'Send Reset Link'
+                      'Send reset link'
                     )}
                   </button>
 
-                  <div className="pt-4 border-t border-white/10 text-center text-xs sm:text-sm text-gray-400">
+                  <div className="pt-4 border-t border-slate-100 text-center text-sm text-slate-500">
                     Remember your password?{' '}
                     <button
                       type="button"
                       onClick={() => switchMode('signin')}
-                      className="text-white font-bold hover:text-purple-300 transition-colors"
+                      className="text-purple-700 font-bold hover:text-purple-900 transition-colors cursor-pointer"
                     >
-                      Back to Sign In
+                      Back to sign in
                     </button>
                   </div>
                 </motion.form>
@@ -747,7 +688,12 @@ const WorkspaceLogin = () => {
             </AnimatePresence>
           )}
         </div>
-      </motion.div>
+
+        {/* Minimal Footer */}
+        <div className="text-center text-xs text-slate-400">
+          © {new Date().getFullYear()} DAKH Edu Solutions
+        </div>
+      </main>
     </div>
   );
 };
