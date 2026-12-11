@@ -8,7 +8,6 @@ import { toJpeg } from 'html-to-image';
 import { jsPDF } from 'jspdf';
 import AnalyticsHub from '../components/AnalyticsHub';
 import EarningsManager from '../components/EarningsManager';
-import AIRecruitmentEngine from '../components/AIRecruitmentEngine';
 import AdminPricingCoupons from '../components/AdminPricingCoupons';
 import AdminDocumentPreviewModal from '../components/AdminDocumentPreviewModal';
 import TeamStudentManager from '../components/TeamStudentManager';
@@ -1654,17 +1653,6 @@ const AdminDashboard = () => {
             )}
           </button>
           <button 
-            onClick={() => setActiveTab('events')}
-            className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl font-bold text-sm transition-all ${
-              activeTab === 'events' 
-                ? 'bg-purple-600 text-white shadow-lg shadow-purple-600/25 border-transparent' 
-                : 'text-slate-600 hover:bg-white hover:text-slate-900 border border-transparent'
-            }`}
-          >
-            <Calendar className="w-4 h-4" />
-            <span>Manage Events</span>
-          </button>
-          <button 
             onClick={() => setActiveTab('blogs')}
             className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl font-bold text-sm transition-all ${
               activeTab === 'blogs' 
@@ -1679,17 +1667,6 @@ const AdminDashboard = () => {
                 activeTab === 'blogs' ? 'bg-white text-purple-700' : 'bg-purple-600 text-white'
               }`}>{newBlogsCount}</span>
             )}
-          </button>
-          <button 
-            onClick={() => setActiveTab('advertisement')}
-            className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl font-bold text-sm transition-all ${
-              activeTab === 'advertisement' 
-                ? 'bg-purple-600 text-white shadow-lg shadow-purple-600/25 border-transparent' 
-                : 'text-slate-600 hover:bg-white hover:text-slate-900 border border-transparent'
-            }`}
-          >
-            <ImageIcon className="w-4 h-4" />
-            <span>Advertisement</span>
           </button>
           <button 
             onClick={() => setActiveTab('team')}
@@ -1714,17 +1691,6 @@ const AdminDashboard = () => {
             <span>Intern Management</span>
           </button>
           <button 
-            onClick={() => setActiveTab('intern-projects')}
-            className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl font-bold text-sm transition-all ${
-              activeTab === 'intern-projects' 
-                ? 'bg-purple-600 text-white shadow-lg shadow-purple-600/25 border-transparent' 
-                : 'text-slate-600 hover:bg-white hover:text-slate-900 border border-transparent'
-            }`}
-          >
-            <BookOpen className="w-4 h-4" />
-            <span>Intern Projects</span>
-          </button>
-          <button 
             onClick={() => setActiveTab('earnings')}
             className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl font-bold text-sm transition-all ${
               activeTab === 'earnings' 
@@ -1746,308 +1712,10 @@ const AdminDashboard = () => {
             <Tag className="w-4 h-4" />
             <span>Pricing &amp; Coupons</span>
           </button>
-          <button 
-            onClick={() => setActiveTab('ai-recruitment')}
-            className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl font-bold text-sm transition-all ${
-              activeTab === 'ai-recruitment' 
-                ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-lg shadow-purple-600/30 border-transparent' 
-                : 'text-purple-700 bg-purple-50/50 hover:bg-purple-100/60 hover:text-purple-900 border border-purple-200/50'
-            }`}
-          >
-            <Sparkles className="w-4 h-4 text-purple-500" />
-            <span>AI Recruitment</span>
-          </button>
         </aside>
 
         {/* Content Area */}
         <main className="flex-grow bg-white rounded-3xl shadow-sm border border-slate-200/80 p-5 lg:p-7 overflow-hidden">
-          
-          {activeTab === 'events' && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="max-w-2xl mx-auto">
-              <div className="mb-8">
-                <h2 className="text-2xl font-black text-gray-900">Add New Event</h2>
-                <p className="text-gray-500 font-medium mt-1">Publish an event image to the About Us page gallery.</p>
-              </div>
-
-              <form onSubmit={handleAddEvent} className="space-y-6">
-                <div>
-                  <label className="block text-sm font-bold text-gray-700 mb-2">Event Title (Optional)</label>
-                  <input 
-                    type="text" 
-                    value={eventTitle}
-                    onChange={(e) => setEventTitle(e.target.value)}
-                    placeholder="e.g. DAKH Hackathon 2026"
-                    className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-purple-500 bg-gray-50"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-bold text-gray-700 mb-2">Image URL (Required)</label>
-                  <input 
-                    type="url" 
-                    required
-                    value={eventImageUrl}
-                    onChange={(e) => setEventImageUrl(e.target.value)}
-                    placeholder="https://example.com/image.png"
-                    className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-purple-500 bg-gray-50"
-                  />
-                  <p className="text-xs text-gray-500 mt-2">Paste a direct link to the image (e.g., from Imgur, Google Drive, or Canva).</p>
-                </div>
-                {eventImageUrl && (
-                  <div className="mt-4 rounded-xl overflow-hidden border border-gray-200">
-                    <img src={eventImageUrl} alt="Preview" className="w-full h-auto object-cover max-h-64" onError={(e) => e.target.style.display = 'none'} />
-                  </div>
-                )}
-                <button 
-                  type="submit" 
-                  disabled={isSubmittingEvent}
-                  className="w-full bg-purple-600 hover:bg-purple-700 text-white font-bold py-3 rounded-xl transition-all disabled:opacity-50"
-                >
-                  {isSubmittingEvent ? 'Publishing Event...' : 'Publish Event'}
-                </button>
-              </form>
-
-              <div className="mt-12">
-                <div className="flex justify-between items-center mb-6">
-                  <h3 className="text-xl font-bold text-gray-900">Manage Uploaded Events</h3>
-                  <button onClick={fetchEvents} className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-lg transition-colors text-sm flex items-center gap-2">
-                    <Loader2 className="w-4 h-4" /> Refresh
-                  </button>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-                  {events.length === 0 ? (
-                    <div className="col-span-2 p-8 text-center bg-gray-50 rounded-xl text-gray-500 font-medium border border-gray-100">
-                      No events added yet.
-                    </div>
-                  ) : (
-                    events.map(event => (
-                      <div key={event.id} className="relative group rounded-xl overflow-hidden border border-gray-200 shadow-sm hover:shadow-md transition-shadow">
-                        <img src={event.image_url} alt={event.title || 'Event'} className="w-full h-48 object-cover" />
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity p-4 flex flex-col justify-end">
-                          <p className="text-white font-bold">{event.title || 'Untitled Event'}</p>
-                          <p className="text-white/80 text-xs mt-1">{new Date(event.created_at).toLocaleDateString()}</p>
-                        </div>
-                        <button 
-                          onClick={() => handleDeleteEvent(event.id)}
-                          className="absolute top-2 right-2 p-2 bg-red-500 hover:bg-red-600 text-white rounded-lg shadow-lg transition-colors opacity-0 group-hover:opacity-100"
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            </motion.div>
-          )}
-
-
-
-          {activeTab === 'intern-projects' && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="max-w-2xl mx-auto">
-              <div className="mb-8">
-                <h2 className="text-2xl font-black text-gray-900">Manage Intern Projects</h2>
-                <p className="text-gray-500 font-medium mt-1">Publish an intern's project to the Internship page.</p>
-              </div>
-
-              <form onSubmit={handleAddInternProject} className="space-y-6">
-                <div>
-                  <label className="block text-sm font-bold text-gray-700 mb-2">Project Title</label>
-                  <input 
-                    type="text" 
-                    required
-                    value={ipTitle}
-                    onChange={(e) => setIpTitle(e.target.value)}
-                    placeholder="e.g. E-Commerce Dashboard"
-                    className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-purple-500 bg-gray-50"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-bold text-gray-700 mb-2">Project Description</label>
-                  <textarea
-                    value={ipDescription}
-                    onChange={(e) => setIpDescription(e.target.value)}
-                    placeholder="Brief description of the project"
-                    rows="3"
-                    className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-purple-500 bg-gray-50 resize-none"
-                  ></textarea>
-                </div>
-                <div>
-                  <label className="block text-sm font-bold text-gray-700 mb-2">Vercel (Live) Link</label>
-                  <input 
-                    type="url" 
-                    required
-                    value={ipVercelLink}
-                    onChange={(e) => setIpVercelLink(e.target.value)}
-                    placeholder="https://my-project.vercel.app"
-                    className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-purple-500 bg-gray-50"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-bold text-gray-700 mb-2">GitHub Repo Link</label>
-                  <input 
-                    type="url" 
-                    required
-                    value={ipGithubLink}
-                    onChange={(e) => setIpGithubLink(e.target.value)}
-                    placeholder="https://github.com/user/repo"
-                    className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-purple-500 bg-gray-50"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-bold text-gray-700 mb-2">LinkedIn Image Link</label>
-                  <input 
-                    type="url" 
-                    required
-                    value={ipLinkedinImageLink}
-                    onChange={(e) => setIpLinkedinImageLink(e.target.value)}
-                    placeholder="https://media.licdn.com/dms/image/..."
-                    className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-purple-500 bg-gray-50"
-                  />
-                </div>
-                {ipLinkedinImageLink && (
-                  <div className="mt-4 rounded-xl overflow-hidden border border-gray-200">
-                    <img src={ipLinkedinImageLink} alt="Preview" className="w-full h-auto object-cover max-h-64" onError={(e) => e.target.style.display = 'none'} />
-                  </div>
-                )}
-                <div className="flex gap-4">
-                  <button 
-                    type="submit" 
-                    disabled={isSubmittingIp}
-                    className="flex-1 bg-purple-600 hover:bg-purple-700 text-white font-bold py-3 rounded-xl transition-all disabled:opacity-50"
-                  >
-                    {isSubmittingIp ? 'Saving...' : (editingIpId ? 'Update Project' : 'Add Project')}
-                  </button>
-                  {editingIpId && (
-                    <button 
-                      type="button" 
-                      onClick={() => {
-                        setIpTitle('');
-                        setIpDescription('');
-                        setIpVercelLink('');
-                        setIpGithubLink('');
-                        setIpLinkedinImageLink('');
-                        setEditingIpId(null);
-                      }}
-                      className="flex-1 bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold py-3 rounded-xl transition-all"
-                    >
-                      Cancel Edit
-                    </button>
-                  )}
-                </div>
-              </form>
-
-              <div className="mt-12">
-                <div className="flex justify-between items-center mb-6">
-                  <h3 className="text-xl font-bold text-gray-900">Manage Uploaded Projects</h3>
-                  <button onClick={fetchInternProjects} className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-lg transition-colors text-sm flex items-center gap-2">
-                    <Loader2 className="w-4 h-4" /> Refresh
-                  </button>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-                  {internProjects.length === 0 ? (
-                    <div className="col-span-2 p-8 text-center bg-gray-50 rounded-xl text-gray-500 font-medium border border-gray-100">
-                      No projects added yet.
-                    </div>
-                  ) : (
-                    internProjects.map(project => (
-                      <div key={project.id} className="relative group rounded-xl overflow-hidden border border-gray-200 shadow-sm hover:shadow-md transition-shadow bg-white flex flex-col p-4">
-                        <div className="aspect-video w-full relative bg-gray-50 rounded-lg flex justify-center items-center mb-3">
-                          <img src={project.linkedin_image_link} alt={project.title} className="w-full h-full object-cover rounded-lg" />
-                        </div>
-                        <div className="flex-grow">
-                          <h4 className="font-bold text-gray-900 text-base mb-1">{project.title}</h4>
-                          <div className="flex gap-2 mt-2">
-                            <a href={project.vercel_link} target="_blank" rel="noreferrer" className="text-xs text-purple-600 hover:underline">Live Demo</a>
-                            <span className="text-gray-300">|</span>
-                            <a href={project.github_link} target="_blank" rel="noreferrer" className="text-xs text-gray-600 hover:underline">GitHub</a>
-                          </div>
-                        </div>
-                        <div className="absolute top-2 right-2 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                          <button 
-                            onClick={() => handleEditInternProject(project)}
-                            className="p-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg shadow-lg transition-colors"
-                          >
-                            <Edit size={16} />
-                          </button>
-                          <button 
-                            onClick={() => handleDeleteInternProject(project.id)}
-                            className="p-2 bg-red-500 hover:bg-red-600 text-white rounded-lg shadow-lg transition-colors"
-                          >
-                            <Trash2 size={16} />
-                          </button>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            </motion.div>
-          )}
-
-          {activeTab === 'advertisement' && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="max-w-2xl mx-auto">
-              <div className="mb-8">
-                <h2 className="text-2xl font-black text-gray-900">Manage Advertisement</h2>
-                <p className="text-gray-500 font-medium mt-1">Upload a 16:9 poster to display prominently on the Home page.</p>
-              </div>
-
-              {currentAd && (
-                <div className="mb-10 p-6 bg-white border border-purple-200 rounded-3xl shadow-sm relative group overflow-hidden">
-                  <h3 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2"><Award size={20} className="text-purple-600"/> Current Live Advertisement</h3>
-                  <div className="aspect-video w-full rounded-xl overflow-hidden border border-gray-100 bg-gray-50 mb-4 relative">
-                    <img src={currentAd.image_url} alt="Current Ad" className="w-full h-full object-cover" />
-                    {currentAd.link_url && (
-                      <div className="absolute bottom-0 left-0 right-0 bg-black/70 backdrop-blur-sm p-3 text-white text-sm font-medium">
-                        Links to: <a href={currentAd.link_url} target="_blank" rel="noreferrer" className="text-purple-300 hover:underline">{currentAd.link_url}</a>
-                      </div>
-                    )}
-                  </div>
-                  <button onClick={handleDeleteAd} className="w-full py-3 bg-red-50 hover:bg-red-100 text-red-600 font-bold rounded-xl transition-colors flex justify-center items-center gap-2">
-                    <Trash2 size={18} /> Remove Live Advertisement
-                  </button>
-                </div>
-              )}
-
-              <div className="p-8 bg-gray-50 border border-gray-200 rounded-3xl">
-                <h3 className="text-lg font-bold text-gray-900 mb-6">{currentAd ? 'Replace Advertisement' : 'Upload New Advertisement'}</h3>
-                <form onSubmit={handleUpdateAd} className="space-y-6">
-                  <div>
-                    <label className="block text-sm font-bold text-gray-700 mb-2">Image URL (Required - 16:9 Aspect Ratio)</label>
-                    <input 
-                      type="url" 
-                      required
-                      value={adImageUrl}
-                      onChange={(e) => setAdImageUrl(e.target.value)}
-                      placeholder="https://example.com/ad-poster.jpg"
-                      className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-purple-500 bg-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-bold text-gray-700 mb-2">Redirect Link (Optional)</label>
-                    <input 
-                      type="url" 
-                      value={adLinkUrl}
-                      onChange={(e) => setAdLinkUrl(e.target.value)}
-                      placeholder="https://example.com/product"
-                      className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-purple-500 bg-white"
-                    />
-                  </div>
-                  {adImageUrl && (
-                    <div className="mt-4 aspect-video w-full rounded-xl overflow-hidden border border-gray-200">
-                      <img src={adImageUrl} alt="Preview" className="w-full h-full object-cover" onError={(e) => e.target.style.display = 'none'} />
-                    </div>
-                  )}
-                  <button 
-                    type="submit" 
-                    disabled={isSubmittingAd}
-                    className="w-full bg-purple-600 hover:bg-purple-700 text-white font-bold py-4 rounded-xl transition-all disabled:opacity-50"
-                  >
-                    {isSubmittingAd ? 'Publishing...' : (currentAd ? 'Replace Live Advertisement' : 'Publish Advertisement')}
-                  </button>
-                </form>
-              </div>
-            </motion.div>
-          )}
 
           {activeTab === 'blogs' && (
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
@@ -4698,12 +4366,6 @@ const AdminDashboard = () => {
           {activeTab === 'pricing-coupons' && (
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
               <AdminPricingCoupons />
-            </motion.div>
-          )}
-
-          {activeTab === 'ai-recruitment' && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-              <AIRecruitmentEngine />
             </motion.div>
           )}
 
