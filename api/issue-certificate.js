@@ -24,7 +24,11 @@ import {
   reverseCommissionForRegistration,
   processPartnerWithdrawal,
   recordReferralAttribution,
-  logGrowthAudit
+  logGrowthAudit,
+  getGrowthNetworkSettings,
+  saveGrowthNetworkSettings,
+  reviewCareerPromotion,
+  assignPartnerToManager
 } from './_lib/growthHubEngine.js';
 
 async function loadInternEvidence(regId, student) {
@@ -161,6 +165,9 @@ export default async function handler(req, res) {
         let withdrawals = [];
         let claims = [];
         let campaigns = [];
+        let promotions = [];
+        let auditLogs = [];
+        let networkSettings = await getGrowthNetworkSettings();
         let migrationRequired = false;
 
         try {
@@ -197,6 +204,26 @@ export default async function handler(req, res) {
           migrationRequired = true;
         }
 
+        // Load optional Growth Network tables (promotions + audit logs)
+        try {
+          const [pRes, audRes] = await Promise.all([
+            supabaseAdmin
+              .from('growth_promotion_requests')
+              .select('*, growth_partners(full_name, email, partner_code, role, college)')
+              .order('created_at', { ascending: false })
+              .limit(100),
+            supabaseAdmin
+              .from('growth_audit_logs')
+              .select('*')
+              .order('created_at', { ascending: false })
+              .limit(100)
+          ]);
+          if (!pRes.error) promotions = pRes.data || [];
+          if (!audRes.error) auditLogs = audRes.data || [];
+        } catch {
+          // Non-fatal before network SQL migration
+        }
+
         res.setHeader('Content-Type', 'application/json');
         res.setHeader('Cache-Control', 'no-store');
         return res.status(200).json({
@@ -206,7 +233,10 @@ export default async function handler(req, res) {
           attributions,
           withdrawals,
           claims,
-          campaigns
+          campaigns,
+          promotions,
+          auditLogs,
+          networkSettings
         });
       }
 
@@ -608,6 +638,46 @@ export default async function handler(req, res) {
       return res.status(200).json({
         success: true,
         message: `Missing referral claim ${decision.toLowerCase()}.`
+      });
+    }
+
+    if (rawBody.action === 'growth_network_promotion_review') {
+      res.setHeader('Content-Type', 'application/json');
+      const result = await reviewCareerPromotion({
+        requestId: rawBody.requestId,
+        decision: rawBody.decision,
+        adminNote: rawBody.adminNote,
+        actorEmail: user.email || 'admin'
+      });
+      return res.status(result.statusCode).json({
+        success: result.ok,
+        message: result.message,
+        error: result.error
+      });
+    }
+
+    if (rawBody.action === 'growth_network_assign_manager') {
+      res.setHeader('Content-Type', 'application/json');
+      const result = await assignPartnerToManager({
+        partnerDbId: rawBody.partnerDbId,
+        managerDbId: rawBody.managerDbId || null,
+        actorEmail: user.email || 'admin'
+      });
+      return res.status(result.statusCode).json({
+        success: result.ok,
+        message: result.message,
+        error: result.error
+      });
+    }
+
+    if (rawBody.action === 'growth_network_settings_save') {
+      res.setHeader('Content-Type', 'application/json');
+      const result = await saveGrowthNetworkSettings(rawBody, user.email || 'admin');
+      return res.status(result.statusCode).json({
+        success: result.ok,
+        settings: result.settings,
+        message: result.message,
+        error: result.error
       });
     }
 

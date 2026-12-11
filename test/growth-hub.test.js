@@ -7,7 +7,11 @@ import {
   reverseCommissionForRegistration,
   requestPartnerWithdrawal,
   processPartnerWithdrawal,
-  loadGrowthHubDashboard
+  loadGrowthHubDashboard,
+  requestCareerPromotion,
+  reviewCareerPromotion,
+  assignPartnerToManager,
+  saveGrowthNetworkSettings
 } from '../api/_lib/growthHubEngine.js';
 import {
   registerGrowthPartner,
@@ -38,6 +42,16 @@ function createGrowthHubMockDb() {
     growth_wallet_ledger: [],
     growth_withdrawals: [],
     growth_referral_claims: [],
+    growth_promotion_requests: [],
+    growth_network_settings: [
+      {
+        id: 'default',
+        min_referrals_for_partner: 5,
+        min_referrals_for_manager: 25,
+        min_active_associates_for_manager: 3,
+        compensation_live_enabled: true
+      }
+    ],
     growth_audit_logs: [],
     students: [],
     team_members: []
@@ -116,6 +130,10 @@ function createGrowthHubMockDb() {
         if (tableName === 'growth_referral_attributions') {
           const reg = state.registrations.find((x) => x.id === r.registration_id) || null;
           return { ...r, registrations: reg };
+        }
+        if (tableName === 'growth_promotion_requests') {
+          const gp = state.growth_partners.find((x) => x.id === r.partner_id) || null;
+          return { ...r, growth_partners: gp };
         }
         return r;
       });
@@ -399,6 +417,96 @@ await test('6. Role-based data isolation: Growth Associate cannot view Partner w
   assert.equal(assocDash.associates.length, 0);
   assert.equal(assocDash.wallet.directEarnings, 0);
   assert.equal(assocDash.wallet.totalWithdrawn, 0);
+  assert.equal(assocDash.currentPartner?.partnerCode, partnerCode, 'Associate sees current partner name/code only');
 });
 
-console.log(`\n✅ All ${passed} Growth Hub end-to-end tests passed!\n`);
+await test('7. Associate -> Partner promotion updates SAME Auth account, detaches former partner (no future override), and preserves history', async () => {
+  const authCountBefore = db.state.authUsers.size;
+
+  const promoReq = await requestCareerPromotion(
+    { partnerDbId: assocDbId, currentRole: 'growth_associate', statement: 'Ready to lead my own team', actorEmail: 'priya.ga@gmail.com' },
+    db
+  );
+  assert.equal(promoReq.ok, true);
+
+  const review = await reviewCareerPromotion(
+    { requestId: promoReq.request.id, decision: 'Approved', actorEmail: 'ceo@dakhedusolutions.in' },
+    db
+  );
+  assert.equal(review.ok, true);
+
+  // Same Auth account updated — zero duplicate Auth accounts
+  assert.equal(db.state.authUsers.size, authCountBefore);
+  const promotedUser = db.state.authUsers.get(assocAuthId);
+  assert.equal(promotedUser.app_metadata.role, 'growth_partner');
+
+  const promotedDb = db.state.growth_partners.find((p) => p.id === assocDbId);
+  assert.equal(promotedDb.role, 'growth_partner');
+  assert.equal(promotedDb.parent_partner_id, null, 'Must detach from former partner on promotion');
+  assert.ok(promotedDb.team_invite_code, 'Must receive own team invite code');
+
+  // Future sale by newly promoted Partner pays ₹100 Direct to them and ₹0 to former Partner!
+  db.state.registrations.push({
+    id: 'reg-after-promo',
+    full_name: 'Student Three',
+    email: 'student3@gmail.com',
+    phone: '9888888883',
+    plan_price: '₹399',
+    status: 'Approved',
+    referral_code: assocCode
+  });
+
+  const attrPost = await recordReferralAttribution(
+    { registrationId: 'reg-after-promo', referralCode: assocCode, studentEmail: 'student3@gmail.com', studentPhone: '9888888883' },
+    db
+  );
+  assert.equal(attrPost.attributed, true);
+  assert.equal(attrPost.referralType, 'direct', 'Promoted partner sales must be direct, not team');
+  assert.equal(attrPost.partnerId, assocDbId);
+
+  const creditPost = await creditCommissionForApprovedRegistration('reg-after-promo', 'ceo@dakhedusolutions.in', db);
+  assert.equal(creditPost.credited, true);
+  assert.equal(creditPost.partnerAmount, 100);
+  assert.equal(creditPost.associateAmount, 0);
+});
+
+await test('8. Partner -> Growth Manager promotion, team assignment, and read-only Manager oversight (zero multi-level commission)', async () => {
+  const mgrReq = await requestCareerPromotion(
+    { partnerDbId: partnerDbId, currentRole: 'growth_partner', statement: 'Leading multiple teams', actorEmail: 'arjun.gp@gmail.com' },
+    db
+  );
+  assert.equal(mgrReq.ok, true);
+
+  const mgrApprove = await reviewCareerPromotion(
+    { requestId: mgrReq.request.id, decision: 'Approved', actorEmail: 'ceo@dakhedusolutions.in' },
+    db
+  );
+  assert.equal(mgrApprove.ok, true);
+
+  // Assign Priya (now Growth Partner) under Arjun (now Growth Manager)
+  const assignRes = await assignPartnerToManager(
+    { partnerDbId: assocDbId, managerDbId: partnerDbId, actorEmail: 'ceo@dakhedusolutions.in' },
+    db
+  );
+  assert.equal(assignRes.ok, true);
+
+  const mgrSession = await verifyGrowthPartnerSession(partnerAuthId, db);
+  assert.equal(mgrSession.authorized, true);
+  assert.equal(mgrSession.partner.role, 'growth_manager');
+
+  const mgrDash = await loadGrowthHubDashboard(mgrSession.partner, db);
+  assert.ok(mgrDash.managerOverview, 'Manager dashboard must include managerOverview');
+  assert.equal(mgrDash.managerOverview.totalAssignedPartners, 1);
+  assert.equal(mgrDash.managerOverview.totalVerifiedRegistrations, 1);
+
+  // Configurable network settings update
+  const setRes = await saveGrowthNetworkSettings(
+    { minReferralsForPartner: 8, minReferralsForManager: 30, minActiveAssociatesForManager: 4, compensationLiveEnabled: true },
+    'ceo@dakhedusolutions.in',
+    db
+  );
+  assert.equal(setRes.ok, true);
+  assert.equal(setRes.settings.min_referrals_for_partner, 8);
+});
+
+console.log(`\n✅ All ${passed} Growth Network & Hub end-to-end tests passed!\n`);

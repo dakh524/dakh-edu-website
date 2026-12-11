@@ -11,7 +11,8 @@ export const PARTNER_STATUS = Object.freeze({
 
 export const WORKSPACE_ROLES = Object.freeze({
   PARTNER: 'growth_partner',
-  ASSOCIATE: 'growth_associate'
+  ASSOCIATE: 'growth_associate',
+  MANAGER: 'growth_manager'
 });
 
 export function generateShortCode(prefix) {
@@ -21,7 +22,11 @@ export function generateShortCode(prefix) {
 
 export function isWorkspaceRole(role) {
   const r = String(role || '').trim().toLowerCase();
-  return r === WORKSPACE_ROLES.PARTNER || r === WORKSPACE_ROLES.ASSOCIATE;
+  return (
+    r === WORKSPACE_ROLES.PARTNER ||
+    r === WORKSPACE_ROLES.ASSOCIATE ||
+    r === WORKSPACE_ROLES.MANAGER
+  );
 }
 
 /**
@@ -60,6 +65,7 @@ export function resolveAuthoritativePartnerState(authUser, dbPartnerRow = null) 
     isWorkspaceUser: true,
     isGrowthPartner: resolvedRole === WORKSPACE_ROLES.PARTNER,
     isGrowthAssociate: resolvedRole === WORKSPACE_ROLES.ASSOCIATE,
+    isGrowthManager: resolvedRole === WORKSPACE_ROLES.MANAGER,
     role: resolvedRole,
     status,
     isBanned
@@ -357,7 +363,13 @@ export async function verifyGrowthPartnerSession(token, client = supabaseAdmin) 
     dbRow?.partner_code ||
     dbRow?.referral_code ||
     authUser.app_metadata?.partner_code ||
-    generateShortCode(state.role === WORKSPACE_ROLES.ASSOCIATE ? 'DKGA' : 'DKGP');
+    generateShortCode(
+      state.role === WORKSPACE_ROLES.ASSOCIATE
+        ? 'DKGA'
+        : state.role === WORKSPACE_ROLES.MANAGER
+          ? 'DKGM'
+          : 'DKGP'
+    );
 
   const teamInviteCode =
     state.role === WORKSPACE_ROLES.PARTNER
@@ -380,6 +392,7 @@ export async function verifyGrowthPartnerSession(token, client = supabaseAdmin) 
       referralCode: partnerCode,
       teamInviteCode,
       parentPartnerId: dbRow?.parent_partner_id || authUser.app_metadata?.parent_partner_id || null,
+      managerId: dbRow?.manager_id || authUser.app_metadata?.manager_id || null,
       status: PARTNER_STATUS.APPROVED
     }
   };
@@ -427,6 +440,7 @@ export async function listGrowthPartners(client = supabaseAdmin) {
     const effectiveRole = state.role || WORKSPACE_ROLES.PARTNER;
     const effectiveStatus = state.isWorkspaceUser ? state.status : PARTNER_STATUS.PENDING;
     const parentRow = dbRow?.parent_partner_id ? dbRowsById.get(dbRow.parent_partner_id) : null;
+    const managerRow = dbRow?.manager_id ? dbRowsById.get(dbRow.manager_id) : null;
 
     partners.push({
       id: u.id,
@@ -443,6 +457,8 @@ export async function listGrowthPartners(client = supabaseAdmin) {
           : null,
       parentPartnerId: dbRow?.parent_partner_id || u.app_metadata?.parent_partner_id || null,
       parentPartnerName: parentRow?.full_name || null,
+      managerId: dbRow?.manager_id || u.app_metadata?.manager_id || null,
+      managerName: managerRow?.full_name || null,
       upiId: dbRow?.upi_id || u.user_metadata?.upi_id || null,
       status: effectiveStatus,
       registeredAt: dbRow?.created_at || u.user_metadata?.registered_at || u.created_at,

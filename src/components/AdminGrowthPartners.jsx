@@ -17,21 +17,37 @@ import {
   RotateCcw,
   Download,
   Users,
-  FileCheck2
+  FileCheck2,
+  Award,
+  History
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
 const formatINR = (val) => `₹${Number(val || 0).toLocaleString('en-IN')}`;
 
 const AdminGrowthPartners = () => {
-  const [subTab, setSubTab] = useState('partners'); // 'partners' | 'referrals' | 'withdrawals' | 'claims' | 'campaigns'
+  const [subTab, setSubTab] = useState('partners'); // 'partners' | 'promotions' | 'referrals' | 'withdrawals' | 'claims' | 'campaigns' | 'audit'
   const [overview, setOverview] = useState({
     migrationRequired: false,
     partners: [],
     attributions: [],
     withdrawals: [],
     claims: [],
-    campaigns: []
+    campaigns: [],
+    promotions: [],
+    auditLogs: [],
+    networkSettings: {
+      min_referrals_for_partner: 5,
+      min_referrals_for_manager: 25,
+      min_active_associates_for_manager: 3,
+      compensation_live_enabled: true
+    }
+  });
+  const [settingsForm, setSettingsForm] = useState({
+    minReferralsForPartner: 5,
+    minReferralsForManager: 25,
+    minActiveAssociatesForManager: 3,
+    compensationLiveEnabled: true
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -74,8 +90,19 @@ const AdminGrowthPartners = () => {
         attributions: data.attributions || [],
         withdrawals: data.withdrawals || [],
         claims: data.claims || [],
-        campaigns: data.campaigns || []
+        campaigns: data.campaigns || [],
+        promotions: data.promotions || [],
+        auditLogs: data.auditLogs || [],
+        networkSettings: data.networkSettings || overview.networkSettings
       });
+      if (data.networkSettings) {
+        setSettingsForm({
+          minReferralsForPartner: data.networkSettings.min_referrals_for_partner ?? 5,
+          minReferralsForManager: data.networkSettings.min_referrals_for_manager ?? 25,
+          minActiveAssociatesForManager: data.networkSettings.min_active_associates_for_manager ?? 3,
+          compensationLiveEnabled: data.networkSettings.compensation_live_enabled !== false
+        });
+      }
     } catch (err) {
       setError(err.message || 'Could not load Growth Partners data.');
     } finally {
@@ -102,8 +129,24 @@ const AdminGrowthPartners = () => {
             attributions: data.attributions || [],
             withdrawals: data.withdrawals || [],
             claims: data.claims || [],
-            campaigns: data.campaigns || []
+            campaigns: data.campaigns || [],
+            promotions: data.promotions || [],
+            auditLogs: data.auditLogs || [],
+            networkSettings: data.networkSettings || {
+              min_referrals_for_partner: 5,
+              min_referrals_for_manager: 25,
+              min_active_associates_for_manager: 3,
+              compensation_live_enabled: true
+            }
           });
+          if (data.networkSettings) {
+            setSettingsForm({
+              minReferralsForPartner: data.networkSettings.min_referrals_for_partner ?? 5,
+              minReferralsForManager: data.networkSettings.min_referrals_for_manager ?? 25,
+              minActiveAssociatesForManager: data.networkSettings.min_active_associates_for_manager ?? 3,
+              compensationLiveEnabled: data.networkSettings.compensation_live_enabled !== false
+            });
+          }
           setError(null);
         }
       } catch (err) {
@@ -195,8 +238,10 @@ const AdminGrowthPartners = () => {
   };
 
   const partners = overview.partners || [];
+  const approvedManagers = partners.filter((p) => p.role === 'growth_manager' && p.status === 'Approved' && p.dbId);
   const pendingPartners = partners.filter((p) => p.status === 'Pending').length;
   const approvedPartners = partners.filter((p) => p.status === 'Approved').length;
+  const pendingPromotions = (overview.promotions || []).filter((pr) => pr.status === 'Pending').length;
   const pendingWithdrawals = (overview.withdrawals || []).filter((w) => w.status === 'Pending').length;
   const pendingClaims = (overview.claims || []).filter((c) => c.status === 'Pending').length;
 
@@ -246,11 +291,13 @@ const AdminGrowthPartners = () => {
       {/* Sub-Navigation */}
       <div className="px-6 pt-3 bg-slate-50/70 border-b border-slate-200 flex items-center gap-2 overflow-x-auto">
         {[
-          { id: 'partners', label: `Partners & Associates (${partners.length})`, icon: Users },
+          { id: 'partners', label: `Network (${partners.length})`, icon: Users },
+          { id: 'promotions', label: `Promotions${pendingPromotions ? ` (${pendingPromotions})` : ''}`, icon: Award },
           { id: 'referrals', label: `Referrals (${overview.attributions.length})`, icon: FileCheck2 },
           { id: 'withdrawals', label: `Withdrawals${pendingWithdrawals ? ` (${pendingWithdrawals})` : ''}`, icon: Wallet },
-          { id: 'claims', label: `Missing Claims${pendingClaims ? ` (${pendingClaims})` : ''}`, icon: AlertCircle },
-          { id: 'campaigns', label: `Campaigns (${overview.campaigns.length})`, icon: Megaphone }
+          { id: 'claims', label: `Claims${pendingClaims ? ` (${pendingClaims})` : ''}`, icon: AlertCircle },
+          { id: 'campaigns', label: `Campaigns (${overview.campaigns.length})`, icon: Megaphone },
+          { id: 'audit', label: `Audit (${(overview.auditLogs || []).length})`, icon: History }
         ].map((t) => {
           const Icon = t.icon;
           const active = subTab === t.id;
@@ -338,6 +385,7 @@ const AdminGrowthPartners = () => {
                 className="px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700"
               >
                 <option value="all">All Roles</option>
+                <option value="growth_manager">Growth Managers</option>
                 <option value="growth_partner">Growth Partners</option>
                 <option value="growth_associate">Growth Associates</option>
               </select>
@@ -368,6 +416,7 @@ const AdminGrowthPartners = () => {
                 const isApproved = partner.status === 'Approved';
                 const isBusy = busyId === partner.id;
                 const isAssoc = partner.role === 'growth_associate';
+                const isMgr = partner.role === 'growth_manager';
 
                 return (
                   <div
@@ -379,10 +428,14 @@ const AdminGrowthPartners = () => {
                         <span className="text-sm sm:text-base font-extrabold text-slate-900">{partner.fullName}</span>
                         <span
                           className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                            isAssoc ? 'bg-blue-100 text-blue-800' : 'bg-purple-100 text-purple-800'
+                            isMgr
+                              ? 'bg-indigo-100 text-indigo-800'
+                              : isAssoc
+                                ? 'bg-blue-100 text-blue-800'
+                                : 'bg-purple-100 text-purple-800'
                           }`}
                         >
-                          {isAssoc ? 'Associate' : 'Growth Partner'}
+                          {isMgr ? 'Growth Manager' : isAssoc ? 'Associate' : 'Growth Partner'}
                         </span>
                         <span
                           className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
@@ -421,10 +474,40 @@ const AdminGrowthPartners = () => {
                             Team of: {partner.parentPartnerName}
                           </span>
                         )}
+                        {partner.managerName && (
+                          <span className="text-indigo-700 font-semibold">
+                            Manager: {partner.managerName}
+                          </span>
+                        )}
                       </div>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                      {!isAssoc && !isMgr && isApproved && partner.dbId && approvedManagers.length > 0 && (
+                        <select
+                          value={partner.managerId || ''}
+                          onChange={(e) =>
+                            callAdminAction(
+                              {
+                                action: 'growth_network_assign_manager',
+                                partnerDbId: partner.dbId,
+                                managerDbId: e.target.value || null
+                              },
+                              partner.id
+                            )
+                          }
+                          disabled={isBusy}
+                          className="px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700"
+                          title="Assign Growth Manager"
+                        >
+                          <option value="">No Manager</option>
+                          {approvedManagers.map((m) => (
+                            <option key={m.dbId} value={m.dbId}>
+                              Mgr: {m.fullName}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                       {(isPending || isSuspended) && (
                         <button
                           type="button"
@@ -468,6 +551,139 @@ const AdminGrowthPartners = () => {
                   </div>
                 );
               })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 1.5: PROMOTION REQUESTS & CONFIGURABLE CRITERIA */}
+      {subTab === 'promotions' && (
+        <div className="p-6 space-y-6">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              callAdminAction({ action: 'growth_network_settings_save', ...settingsForm }, 'settings-save');
+            }}
+            className="p-5 rounded-2xl bg-slate-50 border border-slate-200 grid grid-cols-1 md:grid-cols-4 gap-3 items-end"
+          >
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                Min Referrals (Associate → Partner)
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={settingsForm.minReferralsForPartner}
+                onChange={(e) => setSettingsForm((s) => ({ ...s, minReferralsForPartner: Number(e.target.value) }))}
+                className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-sm font-semibold"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                Min Referrals (Partner → Manager)
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={settingsForm.minReferralsForManager}
+                onChange={(e) => setSettingsForm((s) => ({ ...s, minReferralsForManager: Number(e.target.value) }))}
+                className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-sm font-semibold"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                Min Active Associates (Manager)
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={settingsForm.minActiveAssociatesForManager}
+                onChange={(e) => setSettingsForm((s) => ({ ...s, minActiveAssociatesForManager: Number(e.target.value) }))}
+                className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-sm font-semibold"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={busyId === 'settings-save'}
+              className="py-2.5 px-4 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold cursor-pointer"
+            >
+              {busyId === 'settings-save' ? 'Saving...' : 'Save Eligibility Rules'}
+            </button>
+          </form>
+
+          {(overview.promotions || []).length === 0 ? (
+            <p className="text-sm text-slate-500 text-center py-8">No promotion requests submitted yet.</p>
+          ) : (
+            <div className="space-y-3">
+              {overview.promotions.map((pr) => (
+                <div
+                  key={pr.id}
+                  className="p-4 rounded-2xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                >
+                  <div className="space-y-1 text-xs">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-extrabold text-slate-900 text-sm">
+                        {pr.growth_partners?.full_name || 'Applicant'}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-purple-100 text-purple-800 font-bold capitalize">
+                        {pr.current_role.replace('_', ' ')} → {pr.requested_role.replace('_', ' ')}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full font-bold ${
+                          pr.status === 'Approved'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : pr.status === 'Pending'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-rose-100 text-rose-800'
+                        }`}
+                      >
+                        {pr.status}
+                      </span>
+                    </div>
+                    <div className="text-slate-600">
+                      Verified Referrals: <strong>{pr.verified_referrals_snapshot}</strong> • Active Associates:{' '}
+                      <strong>{pr.active_associates_snapshot}</strong>
+                    </div>
+                    {pr.statement && <div className="text-slate-500 italic">&ldquo;{pr.statement}&rdquo;</div>}
+                  </div>
+
+                  {pr.status === 'Pending' && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (window.confirm(`Approve promotion to ${pr.requested_role.replace('_', ' ')}? Existing account & earnings will be preserved.`)) {
+                            callAdminAction(
+                              { action: 'growth_network_promotion_review', requestId: pr.id, decision: 'Approved' },
+                              pr.id
+                            );
+                          }
+                        }}
+                        disabled={busyId === pr.id}
+                        className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                      >
+                        Approve Promotion
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const note = window.prompt('Optional feedback for applicant:', '');
+                          if (note !== null) {
+                            callAdminAction(
+                              { action: 'growth_network_promotion_review', requestId: pr.id, decision: 'Rejected', adminNote: note },
+                              pr.id
+                            );
+                          }
+                        }}
+                        disabled={busyId === pr.id}
+                        className="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-xs font-bold cursor-pointer"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
             </div>
           )}
         </div>
@@ -822,6 +1038,33 @@ const AdminGrowthPartners = () => {
               </div>
             ))}
           </div>
+        </div>
+      )}
+      {/* TAB 6: AUDIT HISTORY */}
+      {subTab === 'audit' && (
+        <div className="p-6">
+          {(overview.auditLogs || []).length === 0 ? (
+            <p className="text-sm text-slate-500 text-center py-8">No audit logs recorded yet.</p>
+          ) : (
+            <div className="divide-y divide-slate-100 border border-slate-200 rounded-2xl overflow-hidden">
+              {overview.auditLogs.map((log) => (
+                <div key={log.id} className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                  <div>
+                    <span className="font-mono font-bold text-purple-800 bg-purple-50 px-2 py-0.5 rounded">
+                      {log.action}
+                    </span>
+                    <span className="ml-2 text-slate-700 font-semibold">{log.actor_email}</span>
+                    <span className="ml-2 text-slate-500">
+                      ({log.target_type}{log.target_id ? ` #${String(log.target_id).slice(0, 8)}` : ''})
+                    </span>
+                  </div>
+                  <span className="text-slate-400">
+                    {new Date(log.created_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

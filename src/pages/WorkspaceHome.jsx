@@ -59,6 +59,10 @@ const WorkspaceHome = () => {
   const [claimNote, setClaimNote] = useState('');
   const [submittingClaim, setSubmittingClaim] = useState(false);
 
+  // Career progression / promotion request form
+  const [promoStatement, setPromoStatement] = useState('');
+  const [submittingPromo, setSubmittingPromo] = useState(false);
+
   // Profile form
   const [profileForm, setProfileForm] = useState({ fullName: '', college: '', phone: '', upiId: '' });
   const [savingProfile, setSavingProfile] = useState(false);
@@ -202,6 +206,61 @@ const WorkspaceHome = () => {
     }
   };
 
+  const handlePromotionRequest = async (e) => {
+    e.preventDefault();
+    setSubmittingPromo(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await fetch('/api/submit-payment-utr', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session?.access_token || ''}`
+        },
+        body: JSON.stringify({
+          action: 'growth_hub_promotion_request',
+          statement: promoStatement.trim()
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) throw new Error(data.error || 'Promotion request failed.');
+      showToast(data.message || 'Promotion request submitted for Admin review.');
+      setPromoStatement('');
+      await fetchDashboard();
+    } catch (err) {
+      showToast(err.message || 'Promotion request failed.', true);
+    } finally {
+      setSubmittingPromo(false);
+    }
+  };
+
+  const handleExportManagerReport = () => {
+    const teams = dashboard?.managerOverview?.assignedPartners || [];
+    const header = ['Partner Name', 'Code', 'Status', 'Associates', 'Direct Verified', 'Team Verified', 'Total Verified', 'Pending'];
+    const lines = [
+      header.join(','),
+      ...teams.map((t) =>
+        [
+          `"${(t.fullName || '').replace(/"/g, '""')}"`,
+          `"${t.partnerCode || ''}"`,
+          `"${t.status || ''}"`,
+          t.associatesCount || 0,
+          t.directVerified || 0,
+          t.teamVerified || 0,
+          t.totalVerified || 0,
+          t.pendingReferrals || 0
+        ].join(',')
+      )
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `DAKH_Growth_Manager_Report_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const handleProfileSave = async (e) => {
     e.preventDefault();
     setSavingProfile(true);
@@ -242,6 +301,13 @@ const WorkspaceHome = () => {
   const wallet = dashboard?.wallet || {};
   const metrics = dashboard?.metrics || {};
   const isPartner = profile.role === 'growth_partner';
+  const isAssociate = profile.role === 'growth_associate';
+  const isManager = profile.role === 'growth_manager';
+  const roleDisplayName = isManager
+    ? 'Growth Manager'
+    : isAssociate
+      ? 'Growth Associate'
+      : 'Growth Partner';
   const referralCode = profile.partnerCode || profile.referralCode || 'DKGP';
   const referralLink = `${SITE_ORIGIN}/apply-internship?ref=${encodeURIComponent(referralCode)}`;
   const teamInviteCode = isPartner ? profile.teamInviteCode || '' : '';
@@ -278,7 +344,7 @@ const WorkspaceHome = () => {
           <div className="leading-tight">
             <span className="block font-black text-slate-950 text-base tracking-tight">DAKH</span>
             <span className="block text-[11px] font-bold text-purple-700">
-              {isPartner ? 'Growth Partner' : 'Growth Associate'}
+              {roleDisplayName}
             </span>
           </div>
         </Link>
@@ -426,15 +492,32 @@ const WorkspaceHome = () => {
                     </h1>
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">
                       <ShieldCheck className="w-3.5 h-3.5" />
-                      Verified {isPartner ? 'Partner' : 'Associate'}
+                      Verified {roleDisplayName}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm text-slate-500 mt-1.5">
                     <span>
                       ID: <strong className="font-mono text-slate-900">{referralCode}</strong>
                     </span>
+                    {isAssociate && dashboard?.currentPartner && (
+                      <span>
+                        Growth Partner:{' '}
+                        <strong className="text-slate-900">
+                          {dashboard.currentPartner.fullName} ({dashboard.currentPartner.partnerCode})
+                        </strong>
+                      </span>
+                    )}
                     <span>
-                      Commission: <strong className="text-slate-900">{isPartner ? '₹100 Direct • ₹30 Team' : '₹70 per verified ₹399 referral'}</strong>
+                      {isManager ? (
+                        <strong className="text-slate-900">Team Leadership &amp; Performance Oversight</strong>
+                      ) : (
+                        <>
+                          Commission:{' '}
+                          <strong className="text-slate-900">
+                            {isPartner ? '₹100 Direct • ₹30 Team' : '₹70 per verified ₹399 referral'}
+                          </strong>
+                        </>
+                      )}
                     </span>
                   </div>
                 </div>
@@ -475,6 +558,115 @@ const WorkspaceHome = () => {
                   </a>
                 </div>
               </section>
+
+              {/* 1.5 GROWTH MANAGER OVERSIGHT SECTION (Growth Manager Role ONLY) */}
+              {isManager && dashboard?.managerOverview && (
+                <section className="space-y-6">
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
+                    <div className="bg-white rounded-2xl border border-slate-200/90 p-4">
+                      <div className="text-xs font-semibold text-slate-500">Assigned Growth Partners</div>
+                      <div className="text-2xl font-black text-slate-950 mt-2">
+                        {dashboard.managerOverview.totalAssignedPartners}
+                      </div>
+                    </div>
+                    <div className="bg-white rounded-2xl border border-slate-200/90 p-4">
+                      <div className="text-xs font-semibold text-slate-500">Associates Under Teams</div>
+                      <div className="text-2xl font-black text-slate-950 mt-2">
+                        {dashboard.managerOverview.totalAssociatesUnderTeams}
+                      </div>
+                    </div>
+                    <div className="bg-white rounded-2xl border border-slate-200/90 p-4">
+                      <div className="text-xs font-semibold text-slate-500">Verified Team Registrations</div>
+                      <div className="text-2xl font-black text-emerald-700 mt-2">
+                        {dashboard.managerOverview.totalVerifiedRegistrations}
+                      </div>
+                    </div>
+                    <div className="bg-white rounded-2xl border border-slate-200/90 p-4">
+                      <div className="text-xs font-semibold text-slate-500">Pending Follow-Ups</div>
+                      <div className="text-2xl font-black text-amber-700 mt-2">
+                        {dashboard.managerOverview.totalPendingRegistrations}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Assigned Teams Table + Export */}
+                  <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
+                    <div className="px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <h2 className="text-base font-extrabold text-slate-950">Assigned Growth Partner Teams</h2>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          Monitor team-wise performance and guide assigned partners. Approvals, commissions, and payouts remain exclusively Admin-controlled.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleExportManagerReport}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-purple-800 text-white text-xs font-bold shrink-0 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Export Growth Report (CSV)
+                      </button>
+                    </div>
+                    <div className="p-6">
+                      {(dashboard.managerOverview.assignedPartners || []).length === 0 ? (
+                        <p className="text-xs text-slate-500 text-center py-6">
+                          No Growth Partners have been assigned to your team yet. DAKH Admin can assign partner teams from the Admin Dashboard.
+                        </p>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-xs sm:text-sm">
+                            <thead>
+                              <tr className="border-b border-slate-200 text-[11px] font-bold text-slate-500">
+                                <th className="py-2 pr-4">Rank</th>
+                                <th className="py-2 pr-4">Growth Partner</th>
+                                <th className="py-2 pr-4 text-right">Associates</th>
+                                <th className="py-2 pr-4 text-right">Direct</th>
+                                <th className="py-2 pr-4 text-right">Team</th>
+                                <th className="py-2 pr-4 text-right">Verified Total</th>
+                                <th className="py-2 text-right">Pending</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {(dashboard.managerOverview.teamLeaderboard || []).map((t) => (
+                                <tr key={t.id}>
+                                  <td className="py-2.5 pr-4 font-black text-slate-900">#{t.rank}</td>
+                                  <td className="py-2.5 pr-4">
+                                    <div className="font-bold text-slate-900">{t.fullName}</div>
+                                    <div className="text-[11px] text-slate-500 font-mono">{t.partnerCode}</div>
+                                  </td>
+                                  <td className="py-2.5 pr-4 text-right text-slate-700">{t.associatesCount}</td>
+                                  <td className="py-2.5 pr-4 text-right text-slate-700">{t.directVerified}</td>
+                                  <td className="py-2.5 pr-4 text-right text-slate-700">{t.teamVerified}</td>
+                                  <td className="py-2.5 pr-4 text-right font-extrabold text-purple-800">{t.totalVerified}</td>
+                                  <td className="py-2.5 text-right text-amber-700 font-semibold">{t.pendingReferrals}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Pending Recommendations */}
+                  {(dashboard.managerOverview.pendingRecommendations || []).length > 0 && (
+                    <div className="bg-white rounded-2xl border border-slate-200/90 p-6 space-y-3">
+                      <h3 className="text-sm font-extrabold text-slate-950">Coaching &amp; Leadership Recommendations</h3>
+                      <div className="space-y-2">
+                        {dashboard.managerOverview.pendingRecommendations.map((rec) => (
+                          <div key={rec.partnerId} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs flex items-center justify-between gap-3">
+                            <div>
+                              <span className="font-bold text-slate-900">{rec.partnerName}</span>
+                              <span className="ml-2 font-mono text-slate-500">{rec.partnerCode}</span>
+                              <p className="text-slate-600 mt-0.5">{rec.recommendation}</p>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </section>
+              )}
 
               {/* 2. KPI Summary Cards (100% Real Ledger/DB Records) */}
               <section className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
@@ -1039,77 +1231,158 @@ const WorkspaceHome = () => {
                 </div>
               </section>
 
-              {/* 8. Privacy-Safe Partner Leaderboard (Growth Partner View) */}
-              {isPartner && (
-                <section className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
-                  <div className="px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              {/* 8. Privacy-Safe Partner Leaderboard (Visible to Associates, Partners & Managers) */}
+              <section className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
+                <div className="px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-extrabold text-slate-950 flex items-center gap-2">
+                      <Trophy className="w-4 h-4 text-purple-700" />
+                      Partner Leaderboard
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Verified referral rankings across DAKH Growth Partners (private earnings &amp; contact details are never exposed).
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+                    {[
+                      { id: 'weekly', label: 'Weekly' },
+                      { id: 'monthly', label: 'Monthly' },
+                      { id: 'all_time', label: 'All-Time' }
+                    ].map((w) => (
+                      <button
+                        key={w.id}
+                        type="button"
+                        onClick={() => setBoardWindow(w.id)}
+                        className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                          boardWindow === w.id ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        {w.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="p-6">
+                  {activeLeaderboard.length === 0 ? (
+                    <p className="text-xs text-slate-500 text-center py-6">
+                      Rankings will appear here as verified referrals are credited.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs sm:text-sm">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-[11px] font-bold text-slate-500">
+                            <th className="py-2 pr-4">Rank</th>
+                            <th className="py-2 pr-4">Partner</th>
+                            <th className="py-2 pr-4 text-right">Direct</th>
+                            <th className="py-2 pr-4 text-right">Team</th>
+                            <th className="py-2 text-right">Total Verified</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {activeLeaderboard.map((row) => (
+                            <tr
+                              key={row.partnerCode}
+                              className={row.partnerCode === referralCode ? 'bg-purple-50/60' : ''}
+                            >
+                              <td className="py-2.5 pr-4 font-black text-slate-900">#{row.rank}</td>
+                              <td className="py-2.5 pr-4">
+                                <span className="font-bold text-slate-900">{row.displayName}</span>
+                                <span className="ml-2 font-mono text-[11px] text-slate-500">{row.partnerCode}</span>
+                              </td>
+                              <td className="py-2.5 pr-4 text-right text-slate-700">{row.directReferrals}</td>
+                              <td className="py-2.5 pr-4 text-right text-slate-700">{row.teamReferrals}</td>
+                              <td className="py-2.5 text-right font-extrabold text-purple-800">{row.totalReferrals}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              {/* 9. Career Progression & Promotion Request (Associate -> Partner -> Manager) */}
+              {!isManager && dashboard?.promotion?.eligibleTarget && (
+                <section className="bg-white rounded-2xl border border-slate-200/90 p-6 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
-                      <h2 className="text-base font-extrabold text-slate-950 flex items-center gap-2">
-                        <Trophy className="w-4 h-4 text-purple-700" />
-                        Partner Leaderboard
+                      <h2 className="text-base font-extrabold text-slate-950">
+                        {isAssociate ? 'Start Your Own Team — Become a Growth Partner' : 'Career Progression — Growth Manager'}
                       </h2>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Verified referral rankings across DAKH Growth Partners (private earnings &amp; contact details are never exposed).
+                        {isAssociate
+                          ? 'Demonstrate verified paid internship sales to request promotion to an independent Growth Partner with your own single-level team.'
+                          : 'Demonstrate consistent verified sales, active associate management, and leadership to request promotion to Growth Manager.'}
                       </p>
                     </div>
-                    <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
-                      {[
-                        { id: 'weekly', label: 'Weekly' },
-                        { id: 'monthly', label: 'Monthly' },
-                        { id: 'all_time', label: 'All-Time' }
-                      ].map((w) => (
-                        <button
-                          key={w.id}
-                          type="button"
-                          onClick={() => setBoardWindow(w.id)}
-                          className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
-                            boardWindow === w.id ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-500 hover:text-slate-800'
-                          }`}
-                        >
-                          {w.label}
-                        </button>
-                      ))}
+                    <span className="px-3 py-1 rounded-full bg-purple-50 border border-purple-200 text-purple-800 text-xs font-bold shrink-0">
+                      {isAssociate ? 'Associate → Partner' : 'Partner → Manager'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                      <div className="text-slate-500 font-semibold">Your Verified Paid Referrals</div>
+                      <div className="text-lg font-black text-slate-950 mt-0.5">
+                        {metrics.successfulReferrals || 0}{' '}
+                        <span className="text-xs font-semibold text-slate-500">
+                          / {isAssociate
+                            ? dashboard.promotion.settings?.min_referrals_for_partner ?? 5
+                            : dashboard.promotion.settings?.min_referrals_for_manager ?? 25} target
+                        </span>
+                      </div>
+                    </div>
+                    {isPartner && (
+                      <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                        <div className="text-slate-500 font-semibold">Active Growth Associates</div>
+                        <div className="text-lg font-black text-slate-950 mt-0.5">
+                          {metrics.totalAssociates || 0}{' '}
+                          <span className="text-xs font-semibold text-slate-500">
+                            / {dashboard.promotion.settings?.min_active_associates_for_manager ?? 3} target
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                      <div className="text-slate-500 font-semibold">Final Evaluation</div>
+                      <div className="text-sm font-bold text-slate-900 mt-1">DAKH Admin Approval</div>
                     </div>
                   </div>
 
-                  <div className="p-6">
-                    {activeLeaderboard.length === 0 ? (
-                      <p className="text-xs text-slate-500 text-center py-6">
-                        Rankings will appear here as verified referrals are credited.
-                      </p>
-                    ) : (
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left text-xs sm:text-sm">
-                          <thead>
-                            <tr className="border-b border-slate-200 text-[11px] font-bold text-slate-500">
-                              <th className="py-2 pr-4">Rank</th>
-                              <th className="py-2 pr-4">Partner</th>
-                              <th className="py-2 pr-4 text-right">Direct</th>
-                              <th className="py-2 pr-4 text-right">Team</th>
-                              <th className="py-2 text-right">Total Verified</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100">
-                            {activeLeaderboard.map((row) => (
-                              <tr
-                                key={row.partnerCode}
-                                className={row.partnerCode === referralCode ? 'bg-purple-50/60' : ''}
-                              >
-                                <td className="py-2.5 pr-4 font-black text-slate-900">#{row.rank}</td>
-                                <td className="py-2.5 pr-4">
-                                  <span className="font-bold text-slate-900">{row.displayName}</span>
-                                  <span className="ml-2 font-mono text-[11px] text-slate-500">{row.partnerCode}</span>
-                                </td>
-                                <td className="py-2.5 pr-4 text-right text-slate-700">{row.directReferrals}</td>
-                                <td className="py-2.5 pr-4 text-right text-slate-700">{row.teamReferrals}</td>
-                                <td className="py-2.5 text-right font-extrabold text-purple-800">{row.totalReferrals}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </div>
+                  {dashboard.promotion.latestRequest?.status === 'Pending' ? (
+                    <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs sm:text-sm font-semibold">
+                      Your promotion request to{' '}
+                      <span className="capitalize">{dashboard.promotion.latestRequest.requested_role.replace('_', ' ')}</span>{' '}
+                      is currently pending DAKH Admin evaluation.
+                    </div>
+                  ) : (
+                    <form onSubmit={handlePromotionRequest} className="flex flex-col sm:flex-row gap-3">
+                      <input
+                        type="text"
+                        value={promoStatement}
+                        onChange={(e) => setPromoStatement(e.target.value)}
+                        placeholder={
+                          isAssociate
+                            ? 'Share why you are ready to lead your own Growth Partner team (optional)'
+                            : 'Summarize your sales consistency and team leadership experience (optional)'
+                        }
+                        className="flex-1 px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:bg-white focus:border-purple-600 focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={submittingPromo}
+                        className="px-5 py-2.5 rounded-xl bg-[#6d28d9] hover:bg-[#5b21b6] disabled:opacity-50 text-white text-xs sm:text-sm font-bold cursor-pointer shrink-0"
+                      >
+                        {submittingPromo
+                          ? 'Submitting...'
+                          : isAssociate
+                            ? 'Request Partner Promotion'
+                            : 'Request Manager Promotion'}
+                      </button>
+                    </form>
+                  )}
                 </section>
               )}
             </>

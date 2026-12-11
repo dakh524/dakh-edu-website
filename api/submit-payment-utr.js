@@ -12,7 +12,8 @@ import {
   ensurePartnerDbRow,
   loadGrowthHubDashboard,
   requestPartnerWithdrawal,
-  submitMissingReferralClaim
+  submitMissingReferralClaim,
+  requestCareerPromotion
 } from './_lib/growthHubEngine.js';
 
 async function handleStudentLogin(req, res) {
@@ -287,6 +288,21 @@ async function handleGrowthHubAction(req, res, action) {
       });
     }
 
+    if (action === 'growth_hub_promotion_request') {
+      const result = await requestCareerPromotion({
+        partnerDbId: dbRow?.id,
+        currentRole: partner.role,
+        statement: req.body?.statement,
+        actorEmail: partner.email
+      });
+      return res.status(result.statusCode).json({
+        success: result.ok,
+        request: result.request,
+        message: result.message,
+        error: result.error
+      });
+    }
+
     if (action === 'growth_hub_profile_update') {
       const cleanName = String(req.body?.fullName || partner.fullName || '').trim();
       const cleanCollege = String(req.body?.college || partner.college || '').trim();
@@ -350,6 +366,7 @@ export default async function handler(req, res) {
     req.body?.action === 'growth_hub_dashboard' ||
     req.body?.action === 'growth_hub_withdraw' ||
     req.body?.action === 'growth_hub_claim' ||
+    req.body?.action === 'growth_hub_promotion_request' ||
     req.body?.action === 'growth_hub_profile_update'
   ) {
     return handleGrowthHubAction(req, res, req.body.action);
