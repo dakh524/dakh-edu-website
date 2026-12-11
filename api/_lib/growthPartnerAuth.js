@@ -163,7 +163,7 @@ async function findParentPartnerByInviteCode(client, inviteCode) {
  * Initial status is strictly `Pending`. Never stores plaintext passwords.
  */
 export async function registerGrowthPartner(
-  { fullName = '', college = '', phone = '', email = '', password = '', inviteCode = '' },
+  { fullName = '', college = '', phone = '', email = '', password = '', upiId = '', inviteCode = '' },
   client = supabaseAdmin
 ) {
   const cleanName = String(fullName || '').trim();
@@ -172,6 +172,7 @@ export async function registerGrowthPartner(
   const phoneDigits = cleanPhone.replace(/\D/g, '');
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanPassword = String(password || '');
+  const cleanUpi = String(upiId || '').trim();
   const cleanInvite = String(inviteCode || '').trim().toUpperCase();
 
   if (!cleanName) return { ok: false, statusCode: 400, error: 'Please enter your full name.' };
@@ -231,6 +232,7 @@ export async function registerGrowthPartner(
       full_name: cleanName,
       college: cleanCollege,
       phone: cleanPhone,
+      ...(cleanUpi ? { upi_id: cleanUpi } : {}),
       registered_at: nowIso
     }
   });
@@ -259,6 +261,7 @@ export async function registerGrowthPartner(
     referral_code: partnerCode,
     team_invite_code: teamInviteCode,
     parent_partner_id: parentPartner?.id || null,
+    upi_id: cleanUpi || null,
     created_at: nowIso,
     updated_at: nowIso
   });

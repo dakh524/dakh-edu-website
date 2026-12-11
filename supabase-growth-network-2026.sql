@@ -10,11 +10,16 @@
 --     when an Associate is promoted to Partner or Partner to Manager.
 -- =========================================================================
 
--- 1. Extend public.growth_partners with manager_id and updated hierarchy constraint
+-- 1. Ensure prerequisite columns exist on public.growth_partners (order-independent & idempotent)
 ALTER TABLE public.growth_partners
+  ADD COLUMN IF NOT EXISTS partner_code text UNIQUE,
+  ADD COLUMN IF NOT EXISTS team_invite_code text UNIQUE,
+  ADD COLUMN IF NOT EXISTS parent_partner_id uuid REFERENCES public.growth_partners(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS upi_id text,
   ADD COLUMN IF NOT EXISTS manager_id uuid REFERENCES public.growth_partners(id) ON DELETE SET NULL,
   ADD COLUMN IF NOT EXISTS promoted_at timestamp with time zone;
 
+CREATE INDEX IF NOT EXISTS idx_growth_partners_parent ON public.growth_partners (parent_partner_id);
 CREATE INDEX IF NOT EXISTS idx_growth_partners_manager ON public.growth_partners (manager_id);
 
 -- Update single-level hierarchy CHECK constraint to allow growth_manager cleanly:

@@ -14,6 +14,7 @@ import {
   Phone,
   Building2,
   MessageCircle,
+  Wallet,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
@@ -32,6 +33,7 @@ const WorkspaceLogin = () => {
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [upiId, setUpiId] = useState('');
   const [inviteCode, setInviteCode] = useState(initialInvite);
   const [showPassword, setShowPassword] = useState(false);
 
@@ -152,6 +154,11 @@ const WorkspaceLogin = () => {
       setError('Password must be at least 6 characters.');
       return;
     }
+    const cleanUpi = upiId.trim();
+    if (!cleanUpi || !/^[\w.\-_]{2,}@[a-zA-Z]{2,}$/.test(cleanUpi)) {
+      setError('Enter a valid UPI ID for payouts (e.g. yourname@okaxis).');
+      return;
+    }
 
     setLoading(true);
     try {
@@ -165,6 +172,7 @@ const WorkspaceLogin = () => {
           phone: phone.trim(),
           email: cleanEmail,
           password,
+          upiId: cleanUpi,
           inviteCode: inviteCode.trim().toUpperCase(),
         }),
       });
@@ -192,6 +200,7 @@ const WorkspaceLogin = () => {
       `College: ${college.trim()}`,
       `Mobile Number: ${phone.trim()}`,
       `Gmail: ${email.trim().toLowerCase()}`,
+      ...(upiId.trim() ? [`UPI ID: ${upiId.trim()}`] : []),
       ...(inviteCode.trim() ? [`Team Invite Code: ${inviteCode.trim().toUpperCase()}`] : []),
       '',
       `Please verify my details and approve my ${roleLabel} Workspace access.`
@@ -425,20 +434,6 @@ const WorkspaceLogin = () => {
                         </div>
                       </div>
 
-                      <div>
-                        <label htmlFor="reg-invite" className="block text-xs font-bold text-slate-700 mb-1.5">
-                          Team Invite Code <span className="font-medium text-slate-400">(Optional — for Growth Associates)</span>
-                        </label>
-                        <input
-                          id="reg-invite"
-                          type="text"
-                          value={inviteCode}
-                          onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
-                          placeholder="e.g. TEAM-A1B2C3 (leave blank for Growth Partner)"
-                          className="w-full px-4 py-3 rounded-xl bg-slate-50/90 border border-slate-200/90 text-slate-900 placeholder-slate-400 text-sm font-medium focus:bg-white focus:border-purple-600 focus:ring-4 focus:ring-purple-600/10 focus:outline-none transition-all uppercase"
-                        />
-                      </div>
-
                       <button
                         type="submit"
                         disabled={loading}
@@ -582,6 +577,24 @@ const WorkspaceLogin = () => {
                       </div>
 
                       <div>
+                        <label htmlFor="reg-upi" className="block text-xs font-bold text-slate-700 mb-1.5">
+                          UPI ID <span className="font-medium text-slate-400">(For weekly payouts)</span>
+                        </label>
+                        <div className="relative">
+                          <Wallet className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            id="reg-upi"
+                            type="text"
+                            required
+                            value={upiId}
+                            onChange={(e) => setUpiId(e.target.value)}
+                            placeholder="yourname@okaxis"
+                            className={inputBase}
+                          />
+                        </div>
+                      </div>
+
+                      <div>
                         <label htmlFor="reg-invite" className="block text-xs font-bold text-slate-700 mb-1.5">
                           Team Invite Code <span className="font-medium text-slate-400">(Optional — for Growth Associates)</span>
                         </label>
@@ -654,6 +667,12 @@ const WorkspaceLogin = () => {
                           <span className="text-slate-500 font-medium">Gmail</span>
                           <span className="text-slate-900 font-bold text-right truncate">{email}</span>
                         </div>
+                        {upiId.trim() && (
+                          <div className="flex justify-between gap-3">
+                            <span className="text-slate-500 font-medium">UPI ID</span>
+                            <span className="text-slate-900 font-bold text-right truncate">{upiId}</span>
+                          </div>
+                        )}
                       </div>
 
                       {/* WhatsApp Share CTA */}
@@ -735,20 +754,6 @@ const WorkspaceLogin = () => {
                             className={inputBase}
                           />
                         </div>
-                      </div>
-
-                      <div>
-                        <label htmlFor="reg-invite" className="block text-xs font-bold text-slate-700 mb-1.5">
-                          Team Invite Code <span className="font-medium text-slate-400">(Optional — for Growth Associates)</span>
-                        </label>
-                        <input
-                          id="reg-invite"
-                          type="text"
-                          value={inviteCode}
-                          onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
-                          placeholder="e.g. TEAM-A1B2C3 (leave blank for Growth Partner)"
-                          className="w-full px-4 py-3 rounded-xl bg-slate-50/90 border border-slate-200/90 text-slate-900 placeholder-slate-400 text-sm font-medium focus:bg-white focus:border-purple-600 focus:ring-4 focus:ring-purple-600/10 focus:outline-none transition-all uppercase"
-                        />
                       </div>
 
                       <button
