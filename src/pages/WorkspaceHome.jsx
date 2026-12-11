@@ -23,7 +23,8 @@ import {
   Megaphone,
   Trophy,
   FilePlus2,
-  ShieldCheck
+  ShieldCheck,
+  PhoneCall
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import {
@@ -40,7 +41,7 @@ const formatINR = (val) => `₹${Number(val || 0).toLocaleString('en-IN')}`;
 
 const WorkspaceHome = () => {
   const navigate = useNavigate();
-  const [navSection, setNavSection] = useState('hub'); // 'hub' | 'profile' | 'support'
+  const [navSection, setNavSection] = useState('hub'); // 'hub' | 'sales' | 'profile' | 'support'
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const [loading, setLoading] = useState(true);
@@ -380,7 +381,7 @@ const WorkspaceHome = () => {
         </Link>
       </div>
 
-      {/* Strictly 4 Sidebar Items ONLY: Growth Hub, My Profile, Help & Support, Sign Out */}
+      {/* Sidebar Navigation: Growth Hub, Sales Hub, My Profile, Help & Support, Sign Out */}
       <nav className="flex-1 p-3.5 space-y-1">
         <button
           type="button"
@@ -396,6 +397,22 @@ const WorkspaceHome = () => {
         >
           <LayoutDashboard className="w-4 h-4" />
           Growth Hub
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setNavSection('sales');
+            setMobileNavOpen(false);
+          }}
+          className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-bold transition-colors cursor-pointer ${
+            navSection === 'sales'
+              ? 'bg-purple-50 text-purple-800 border border-purple-200/70'
+              : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+          }`}
+        >
+          <PhoneCall className="w-4 h-4" />
+          Sales Hub
         </button>
 
         <button
@@ -476,7 +493,15 @@ const WorkspaceHome = () => {
           >
             <Menu className="w-5 h-5" />
           </button>
-          <span className="font-black text-slate-950 text-sm">DAKH Growth Hub</span>
+          <span className="font-black text-slate-950 text-sm">
+            {navSection === 'sales'
+              ? 'DAKH Sales Hub'
+              : navSection === 'profile'
+                ? 'My Profile'
+                : navSection === 'support'
+                  ? 'Help & Support'
+                  : 'DAKH Growth Hub'}
+          </span>
           <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-purple-50 text-purple-700">
             {referralCode}
           </span>
@@ -1185,9 +1210,6 @@ const WorkspaceHome = () => {
                 </div>
               </section>
 
-              {/* 5.5 Sales Hub — Assigned Business Leads (Direct Cloudflare D1) */}
-              <WorkspaceSalesHub />
-
               {/* 6. Unified Wallet, Withdrawals & Immutable Ledger */}
               <section id="wallet-section" className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 {/* Withdrawal Request Form */}
@@ -1549,6 +1571,11 @@ const WorkspaceHome = () => {
                 </section>
               )}
             </>
+          )}
+
+          {/* ================= SALES HUB (DEDICATED TAB) ================= */}
+          {navSection === 'sales' && (
+            <WorkspaceSalesHub profile={profile} />
           )}
 
           {/* ================= MY PROFILE ================= */}

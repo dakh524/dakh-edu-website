@@ -355,41 +355,97 @@ export async function handleSalesHubRequest(request, env, fetchImpl = fetch) {
 
   if (path === '/leads' && request.method === 'GET') {
     const statusFilter = (url.searchParams.get('status') || '').trim();
-    const leadsStmt =
-      statusFilter && VALID_CALL_STATUSES.has(statusFilter)
-        ? db
-            .prepare(
-              `SELECT * FROM business_leads
-               WHERE (assigned_to_auth_id = ? OR lower(assigned_to_email) = ?)
-                 AND lower(status) = lower(?)
-               ORDER BY id DESC
-               LIMIT 250`
-            )
-            .bind(user.id, user.email, statusFilter)
-        : db
-            .prepare(
-              `SELECT * FROM business_leads
-               WHERE (assigned_to_auth_id = ? OR lower(assigned_to_email) = ?)
-               ORDER BY id DESC
-               LIMIT 250`
-            )
-            .bind(user.id, user.email);
+    const [{ results: allAssignedRaw = [] }, { results: followUps = [] }, { results: callerCallLogs = [] }] =
+      await Promise.all([
+        db
+          .prepare(
+            `SELECT * FROM business_leads
+             WHERE (assigned_to_auth_id = ? OR lower(assigned_to_email) = ?)
+             ORDER BY id DESC
+             LIMIT 250`
+          )
+          .bind(user.id, user.email)
+          .all(),
+        db
+          .prepare(
+            `SELECT * FROM follow_ups
+             WHERE (caller_id = ? OR lower(caller_email) = ?) AND lower(status) = 'pending'
+             ORDER BY scheduled_at ASC
+             LIMIT 50`
+          )
+          .bind(user.id, user.email)
+          .all(),
+        db
+          .prepare(
+            `SELECT * FROM call_logs
+             WHERE (caller_id = ? OR lower(caller_email) = ?)
+             ORDER BY id DESC
+             LIMIT 50`
+          )
+          .bind(user.id, user.email)
+          .all()
+      ]);
 
-    const [{ results: leads = [] }, { results: followUps = [] }] = await Promise.all([
-      leadsStmt.all(),
-      db
-        .prepare(
-          `SELECT * FROM follow_ups
-           WHERE (caller_id = ? OR lower(caller_email) = ?) AND lower(status) = 'pending'
-           ORDER BY scheduled_at ASC
-           LIMIT 50`
-        )
-        .bind(user.id, user.email)
-        .all()
-    ]);
+    const allAssigned = allAssignedRaw.map(formatLead);
+    const leadLookup = new Map(allAssigned.map((l) => [Number(l.id), l]));
+
+    const filteredLeads =
+      statusFilter && VALID_CALL_STATUSES.has(statusFilter)
+        ? allAssigned.filter((l) => String(l.status || '').toLowerCase() === statusFilter.toLowerCase())
+        : allAssigned;
+
+    const statusBreakdown = {};
+    let interestedClients = 0;
+    let convertedClients = 0;
+    let contactedLeads = 0;
+    let optedOutCount = 0;
+
+    for (const l of allAssigned) {
+      const st = l.status || 'New';
+      statusBreakdown[st] = (statusBreakdown[st] || 0) + 1;
+      if (st === 'Interested' || st === 'Converted') interestedClients += 1;
+      if (st === 'Converted') convertedClients += 1;
+      if (st !== 'New') contactedLeads += 1;
+      if (Number(l.do_not_call) === 1 || st === 'Opted Out') optedOutCount += 1;
+    }
+
+    const enrichedFollowUps = followUps.map((f) => {
+      const formatted = formatFollowUp(f);
+      const lead = leadLookup.get(Number(f.lead_id));
+      return {
+        ...formatted,
+        business_name: lead?.business_name || '',
+        location: lead?.location || ''
+      };
+    });
+
+    const enrichedCallLogs = callerCallLogs.map((c) => {
+      const formatted = formatCallLog(c);
+      const lead = leadLookup.get(Number(c.lead_id));
+      return {
+        ...formatted,
+        business_name: lead?.business_name || '',
+        location: lead?.location || ''
+      };
+    });
 
     return jsonResponse(
-      { success: true, leads: leads.map(formatLead), followUps: followUps.map(formatFollowUp) },
+      {
+        success: true,
+        leads: filteredLeads,
+        followUps: enrichedFollowUps,
+        callLogs: enrichedCallLogs,
+        analytics: {
+          assignedLeads: allAssigned.length,
+          callsCompleted: callerCallLogs.length,
+          interestedClients,
+          convertedClients,
+          contactedLeads,
+          pendingFollowUps: followUps.length,
+          optedOutCount,
+          statusBreakdown
+        }
+      },
       200,
       request,
       env
