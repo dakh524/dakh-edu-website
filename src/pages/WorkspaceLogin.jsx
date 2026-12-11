@@ -8,7 +8,7 @@ import {
   Loader2,
   CheckCircle2,
   AlertCircle,
-  ExternalLink,
+  ArrowRight,
   LogOut,
   Mail,
   Lock,
@@ -19,7 +19,6 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
-const COLD_CALLING_PORTAL_URL = 'https://cold-calling-p6i61xt3q-dakh524s-projects.vercel.app/login';
 const WHATSAPP_APPROVAL_NUMBER = '918778317180';
 const WHATSAPP_APPROVAL_DISPLAY = '+91 877 831 7180';
 
@@ -314,17 +313,15 @@ const WorkspaceLogin = () => {
 
                 <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-4">
                   <p className="text-sm text-slate-600 leading-relaxed">
-                    Launch your Growth Partner outreach workspace to manage leads, track follow-ups, and monitor your conversions.
+                    Your Growth Partner account is approved and ready. Open your DAKH Workspace to continue.
                   </p>
-                  <a
-                    href={COLD_CALLING_PORTAL_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <Link
+                    to="/workspace/home"
                     className="w-full inline-flex items-center justify-center gap-2 bg-[#6d28d9] hover:bg-[#5b21b6] text-white font-bold text-sm py-3.5 px-5 rounded-xl shadow-sm transition-colors"
                   >
-                    Open Growth Partner Workspace
-                    <ExternalLink className="w-4 h-4" />
-                  </a>
+                    Open Workspace
+                    <ArrowRight className="w-4 h-4" />
+                  </Link>
                 </div>
 
                 <button
