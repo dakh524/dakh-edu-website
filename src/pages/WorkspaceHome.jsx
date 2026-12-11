@@ -26,6 +26,7 @@ import {
   ShieldCheck
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { buildDailyRotatingLeaderboard } from '../utils/leaderboardShowcase';
 
 const SUPPORT_WHATSAPP = '918778317180';
 const SUPPORT_DISPLAY = '+91 8778317180';
@@ -44,8 +45,9 @@ const WorkspaceHome = () => {
   const [toast, setToast] = useState(null);
   const [copiedKey, setCopiedKey] = useState('');
 
-  // Leaderboard window
-  const [boardWindow, setBoardWindow] = useState('all_time'); // 'weekly' | 'monthly' | 'all_time'
+  // Leaderboard window & expand toggle
+  const [boardWindow, setBoardWindow] = useState('monthly'); // 'weekly' | 'monthly' | 'all_time'
+  const [showAllBoard, setShowAllBoard] = useState(false);
 
   // Withdrawal form
   const [withdrawAmount, setWithdrawAmount] = useState('');
@@ -334,7 +336,11 @@ const WorkspaceHome = () => {
       : [])
   ];
 
-  const activeLeaderboard = dashboard?.leaderboard?.[boardWindow] || [];
+  const activeLeaderboard = buildDailyRotatingLeaderboard(
+    boardWindow,
+    dashboard?.leaderboard?.[boardWindow] || []
+  );
+  const visibleLeaderboard = showAllBoard ? activeLeaderboard : activeLeaderboard.slice(0, 15);
 
   const sidebarMarkup = (
     <div className="flex flex-col h-full bg-white border-r border-slate-200/90">
@@ -1281,9 +1287,9 @@ const WorkspaceHome = () => {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                          {activeLeaderboard.map((row) => (
+                          {visibleLeaderboard.map((row) => (
                             <tr
-                              key={row.partnerCode}
+                              key={`${row.partnerCode}-${row.rank}`}
                               className={row.partnerCode === referralCode ? 'bg-purple-50/60' : ''}
                             >
                               <td className="py-2.5 pr-4 font-black text-slate-900">#{row.rank}</td>
@@ -1298,6 +1304,20 @@ const WorkspaceHome = () => {
                           ))}
                         </tbody>
                       </table>
+                      {activeLeaderboard.length > 15 && (
+                        <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
+                          <span className="text-slate-500">
+                            Showing {visibleLeaderboard.length} of {activeLeaderboard.length} partners (refreshes daily)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowAllBoard((prev) => !prev)}
+                            className="font-bold text-purple-700 hover:text-purple-900 cursor-pointer"
+                          >
+                            {showAllBoard ? 'Show Top 15' : `View All ${activeLeaderboard.length} Partners`}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
