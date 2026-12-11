@@ -14,16 +14,21 @@ import {
   Lock,
   User,
   Phone,
+  Building2,
+  MessageCircle,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
 const COLD_CALLING_PORTAL_URL = 'https://cold-calling-p6i61xt3q-dakh524s-projects.vercel.app/login';
+const WHATSAPP_APPROVAL_NUMBER = '918778317180';
+const WHATSAPP_APPROVAL_DISPLAY = '+91 877 831 7180';
 
 const WorkspaceLogin = () => {
-  const [mode, setMode] = useState('signin'); // 'signin' | 'register' | 'forgot'
+  const [mode, setMode] = useState('signin'); // 'signin' | 'register' | 'register_done' | 'forgot'
 
   // Form states
   const [fullName, setFullName] = useState('');
+  const [college, setCollege] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -87,52 +92,47 @@ const WorkspaceLogin = () => {
     }
   };
 
-  const handleRegister = async (e) => {
+  const handleRegister = (e) => {
     e.preventDefault();
     resetMessages();
 
-    if (!fullName.trim()) {
+    const cleanName = fullName.trim();
+    const cleanCollege = college.trim();
+    const cleanPhone = phone.replace(/\D/g, '');
+    const cleanEmail = email.trim().toLowerCase();
+
+    if (!cleanName) {
       setError('Enter your full name to continue.');
       return;
     }
-    if (!email.trim()) {
-      setError('Enter a valid email address.');
+    if (!cleanCollege) {
+      setError('Enter your college or institution name.');
       return;
     }
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters.');
+    if (cleanPhone.length < 10) {
+      setError('Enter a valid 10-digit mobile number.');
+      return;
+    }
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError('Enter a valid Gmail address.');
       return;
     }
 
-    setLoading(true);
-    try {
-      const { data, error: signUpErr } = await supabase.auth.signUp({
-        email: email.trim().toLowerCase(),
-        password,
-        options: {
-          emailRedirectTo: `${window.location.origin}/workspace`,
-          data: {
-            full_name: fullName.trim(),
-            phone: phone.trim(),
-            role: 'growth_partner',
-          },
-        },
-      });
+    setMode('register_done');
+  };
 
-      if (signUpErr) throw signUpErr;
-
-      if (data?.session?.user) {
-        setPartnerUser(data.session.user);
-      } else {
-        setSuccessMsg('Account created. Confirm your email from your inbox, then sign in.');
-        setMode('signin');
-        setPassword('');
-      }
-    } catch (err) {
-      setError(err.message || 'Unable to create account. Try again.');
-    } finally {
-      setLoading(false);
-    }
+  const buildPartnerWhatsAppUrl = () => {
+    const message = [
+      'Hi DAKH Team, I have registered as a Growth Partner.',
+      '',
+      `Name: ${fullName.trim()}`,
+      `College: ${college.trim()}`,
+      `Mobile Number: ${phone.trim()}`,
+      `Gmail: ${email.trim().toLowerCase()}`,
+      '',
+      'Please verify my details and approve my Growth Partner Workspace access.'
+    ].join('\n');
+    return `https://wa.me/${WHATSAPP_APPROVAL_NUMBER}?text=${encodeURIComponent(message)}`;
   };
 
   const handleForgotPassword = async (e) => {
@@ -297,7 +297,7 @@ const WorkspaceLogin = () => {
             ) : (
               <div>
                 {/* Crisp Mode Switcher (Sign in / Register) */}
-                {mode !== 'forgot' && (
+                {mode !== 'forgot' && mode !== 'register_done' && (
                   <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200/70 mb-7">
                     <button
                       type="button"
@@ -445,7 +445,7 @@ const WorkspaceLogin = () => {
                           Join as Growth Partner
                         </h2>
                         <p className="text-slate-500 text-sm mt-1">
-                          Create your account to get started with DAKH.
+                          Fill in your details and share with our team for verification.
                         </p>
                       </div>
 
@@ -458,7 +458,7 @@ const WorkspaceLogin = () => {
 
                       <div>
                         <label htmlFor="reg-name" className="block text-xs font-bold text-slate-700 mb-1.5">
-                          Full name
+                          Name
                         </label>
                         <div className="relative">
                           <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -468,25 +468,25 @@ const WorkspaceLogin = () => {
                             required
                             value={fullName}
                             onChange={(e) => setFullName(e.target.value)}
-                            placeholder="Your full name"
+                            placeholder="Enter your full name"
                             className={inputBase}
                           />
                         </div>
                       </div>
 
                       <div>
-                        <label htmlFor="reg-email" className="block text-xs font-bold text-slate-700 mb-1.5">
-                          Email address
+                        <label htmlFor="reg-college" className="block text-xs font-bold text-slate-700 mb-1.5">
+                          College
                         </label>
                         <div className="relative">
-                          <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <Building2 className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                           <input
-                            id="reg-email"
-                            type="email"
+                            id="reg-college"
+                            type="text"
                             required
-                            value={email}
-                            onChange={(e) => setEmail(e.target.value)}
-                            placeholder="partner@example.com"
+                            value={college}
+                            onChange={(e) => setCollege(e.target.value)}
+                            placeholder="Enter your college / institution"
                             className={inputBase}
                           />
                         </div>
@@ -494,7 +494,7 @@ const WorkspaceLogin = () => {
 
                       <div>
                         <label htmlFor="reg-phone" className="block text-xs font-bold text-slate-700 mb-1.5">
-                          Phone / WhatsApp number
+                          Mobile Number
                         </label>
                         <div className="relative">
                           <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -504,54 +504,111 @@ const WorkspaceLogin = () => {
                             required
                             value={phone}
                             onChange={(e) => setPhone(e.target.value)}
-                            placeholder="10-digit mobile number"
+                            placeholder="Enter your 10-digit mobile number"
                             className={inputBase}
                           />
                         </div>
                       </div>
 
                       <div>
-                        <label htmlFor="reg-pass" className="block text-xs font-bold text-slate-700 mb-1.5">
-                          Password
+                        <label htmlFor="reg-email" className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Gmail
                         </label>
                         <div className="relative">
-                          <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                           <input
-                            id="reg-pass"
-                            type={showPassword ? 'text' : 'password'}
+                            id="reg-email"
+                            type="email"
                             required
-                            minLength={6}
-                            value={password}
-                            onChange={(e) => setPassword(e.target.value)}
-                            placeholder="At least 6 characters"
-                            className={`${inputBase} pr-11`}
+                            value={email}
+                            onChange={(e) => setEmail(e.target.value)}
+                            placeholder="yourname@gmail.com"
+                            className={inputBase}
                           />
-                          <button
-                            type="button"
-                            onClick={() => setShowPassword((prev) => !prev)}
-                            className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
-                            aria-label={showPassword ? 'Hide password' : 'Show password'}
-                          >
-                            {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                          </button>
                         </div>
                       </div>
 
                       <button
                         type="submit"
-                        disabled={loading}
-                        className="w-full py-3.5 px-5 rounded-xl bg-[#6d28d9] hover:bg-[#5b21b6] disabled:opacity-60 text-white font-bold text-sm shadow-[0_8px_20px_-6px_rgba(109,40,217,0.45)] transition-all flex items-center justify-center gap-2 cursor-pointer"
+                        className="w-full py-3.5 px-5 rounded-xl bg-[#6d28d9] hover:bg-[#5b21b6] active:bg-[#4c1d95] text-white font-bold text-sm shadow-[0_8px_20px_-6px_rgba(109,40,217,0.45)] transition-all flex items-center justify-center gap-2 cursor-pointer"
                       >
-                        {loading ? (
-                          <>
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                            Creating account...
-                          </>
-                        ) : (
-                          'Create partner account'
-                        )}
+                        Register
                       </button>
                     </motion.form>
+                  )}
+
+                  {mode === 'register_done' && (
+                    <motion.div
+                      key="register_done"
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.18 }}
+                      className="space-y-5"
+                    >
+                      <div>
+                        <div className="inline-flex items-center gap-2 text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full text-xs font-bold mb-3">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Registration ready to share
+                        </div>
+                        <h2 className="text-2xl font-extrabold text-slate-950 tracking-tight leading-tight">
+                          Share your registration for approval
+                        </h2>
+                        <p className="text-slate-600 text-sm mt-2 leading-relaxed">
+                          Click the button below to share your registration with{' '}
+                          <span className="font-bold text-slate-900">{WHATSAPP_APPROVAL_DISPLAY}</span>.
+                          Our team will verify your details and approve your Growth Partner access.
+                        </p>
+                      </div>
+
+                      {/* Entered Details Summary */}
+                      <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2 text-xs sm:text-sm">
+                        <div className="flex justify-between gap-3">
+                          <span className="text-slate-500 font-medium">Name</span>
+                          <span className="text-slate-900 font-bold text-right">{fullName}</span>
+                        </div>
+                        <div className="flex justify-between gap-3">
+                          <span className="text-slate-500 font-medium">College</span>
+                          <span className="text-slate-900 font-bold text-right">{college}</span>
+                        </div>
+                        <div className="flex justify-between gap-3">
+                          <span className="text-slate-500 font-medium">Mobile</span>
+                          <span className="text-slate-900 font-bold text-right">{phone}</span>
+                        </div>
+                        <div className="flex justify-between gap-3">
+                          <span className="text-slate-500 font-medium">Gmail</span>
+                          <span className="text-slate-900 font-bold text-right truncate">{email}</span>
+                        </div>
+                      </div>
+
+                      {/* WhatsApp Share CTA */}
+                      <a
+                        href={buildPartnerWhatsAppUrl()}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full py-3.5 px-5 rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-white font-bold text-sm shadow-[0_8px_20px_-6px_rgba(22,163,74,0.45)] transition-all flex items-center justify-center gap-2"
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                        Share Registration on {WHATSAPP_APPROVAL_DISPLAY}
+                      </a>
+
+                      <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs sm:text-sm">
+                        <button
+                          type="button"
+                          onClick={() => switchMode('register')}
+                          className="text-slate-500 font-semibold hover:text-slate-900 transition-colors cursor-pointer"
+                        >
+                          Edit details
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => switchMode('signin')}
+                          className="text-purple-700 font-bold hover:text-purple-900 transition-colors cursor-pointer"
+                        >
+                          Back to sign in
+                        </button>
+                      </div>
+                    </motion.div>
                   )}
 
                   {mode === 'forgot' && (
