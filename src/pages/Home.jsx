@@ -365,15 +365,13 @@ const Home = () => {
                   Your gateway to the DAKH ecosystem.
                 </p>
               </div>
-              <a
-                href="https://cold-calling-p6i61xt3q-dakh524s-projects.vercel.app/login"
-                target="_blank"
-                rel="noopener noreferrer"
+              <Link
+                to="/workspace"
                 className="group inline-flex items-center justify-center gap-2 bg-purple-600 hover:bg-purple-700 text-white px-6 py-3 rounded-xl font-bold text-sm transition-all duration-200 shadow-md shadow-purple-600/20 hover:shadow-purple-600/35 hover:-translate-y-0.5 shrink-0"
               >
                 <LogIn className="w-4 h-4" />
                 Access Portal
-              </a>
+              </Link>
             </div>
           </ScrollReveal>
         </div>

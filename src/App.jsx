@@ -25,9 +25,15 @@ import AdminDashboard from './pages/AdminDashboard';
 import StudentLogin from './pages/StudentLogin';
 import StudentDashboard from './pages/StudentDashboard';
 
+// Workspace / Team Portal
+import WorkspaceLogin from './pages/WorkspaceLogin';
+
 function App() {
   const location = useLocation();
-  const isNoNavRoute = location.pathname.startsWith('/admin') || location.pathname.startsWith('/student');
+  const isNoNavRoute =
+    location.pathname.startsWith('/admin') ||
+    location.pathname.startsWith('/student') ||
+    location.pathname.startsWith('/workspace');
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -81,6 +87,10 @@ function App() {
             {/* Student Routes */}
             <Route path="/student/login" element={<StudentLogin />} />
             <Route path="/student/dashboard" element={<StudentDashboard />} />
+
+            {/* Workspace / Team Portal */}
+            <Route path="/workspace" element={<WorkspaceLogin />} />
+            <Route path="/workspace/login" element={<WorkspaceLogin />} />
           </Routes>
         </AnimatePresence>
       </main>
