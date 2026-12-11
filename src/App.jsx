@@ -22,17 +22,13 @@ import VerifyCertificate from './pages/VerifyCertificate';
 import AdminLogin from './pages/AdminLogin';
 import AdminDashboard from './pages/AdminDashboard';
 
-// Intern & Team Pages
-import TeamLogin from './pages/TeamLogin';
-import TeamDashboard from './pages/TeamDashboard';
-
 // Student Pages
 import StudentLogin from './pages/StudentLogin';
 import StudentDashboard from './pages/StudentDashboard';
 
 function App() {
   const location = useLocation();
-  const isNoNavRoute = location.pathname.startsWith('/admin') || location.pathname.startsWith('/team') || location.pathname.startsWith('/student');
+  const isNoNavRoute = location.pathname.startsWith('/admin') || location.pathname.startsWith('/student');
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -83,10 +79,6 @@ function App() {
             {/* Admin Routes */}
             <Route path="/admin/login" element={<AdminLogin />} />
             <Route path="/admin/dashboard" element={<AdminDashboard />} />
-            
-            {/* Team Routes */}
-            <Route path="/team/login" element={<TeamLogin />} />
-            <Route path="/team/dashboard" element={<TeamDashboard />} />
 
             {/* Student Routes */}
             <Route path="/student/login" element={<StudentLogin />} />
