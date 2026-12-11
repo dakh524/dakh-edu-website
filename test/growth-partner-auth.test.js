@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {
   registerGrowthPartner,
   verifyGrowthPartnerSession,
+  verifyWorkspaceAdminSession,
+  verifyWorkspaceSession,
   approveGrowthPartner,
   suspendGrowthPartner,
   removeGrowthPartnerSafely,
@@ -307,6 +309,50 @@ await test('6. Safe account removal preserves Auth account if user has another a
   assert.equal(dummy.state.growth_partners.length, 1, 'Growth partner history preserved');
   assert.equal(dummy.state.growth_partners[0].auth_id, null, 'Growth partner auth_id unlinked');
   assert.equal(dummy.state.growth_partners[0].status, 'Removed');
+});
+
+await test('7. Workspace Admin authorization redirects CEO Admin to /workspace/admin and blocks partners/tampered accounts', async () => {
+  // CEO Admin -> authorized for /workspace/admin
+  const adminCheck = await verifyWorkspaceAdminSession('auth-admin-1', dummy);
+  assert.equal(adminCheck.authorized, true);
+  assert.equal(adminCheck.isAdmin, true);
+  assert.equal(adminCheck.workspaceTarget, '/workspace/admin');
+
+  const unifiedAdmin = await verifyWorkspaceSession('auth-admin-1', dummy);
+  assert.equal(unifiedAdmin.authorized, true);
+  assert.equal(unifiedAdmin.isAdmin, true);
+  assert.equal(unifiedAdmin.workspaceTarget, '/workspace/admin');
+
+  // Tampered intern with user_metadata.role='admin' -> blocked from /workspace/admin & /workspace/home
+  const internUser = dummy.state.authUsers.get('auth-intern-only');
+  internUser.user_metadata.role = 'admin';
+  const tamperedAdmin = await verifyWorkspaceAdminSession('auth-intern-only', dummy);
+  assert.equal(tamperedAdmin.authorized, false);
+  assert.equal(tamperedAdmin.statusCode, 403);
+  assert.equal(tamperedAdmin.code, 'ADMIN_REQUIRED');
+
+  // Approved Growth Partner -> routes to /workspace/home via unified session, blocked from /workspace/admin
+  const reg2 = await registerGrowthPartner(
+    {
+      fullName: 'Active Partner Two',
+      college: 'SRM',
+      phone: '9876500002',
+      email: 'partner2.test@gmail.com',
+      password: 'StrongPassword123!'
+    },
+    dummy
+  );
+  await approveGrowthPartner(reg2.partner.id, 'ceo@dakhedusolutions.in', dummy);
+
+  const partnerAdminAttempt = await verifyWorkspaceAdminSession(reg2.partner.id, dummy);
+  assert.equal(partnerAdminAttempt.authorized, false);
+  assert.equal(partnerAdminAttempt.statusCode, 403);
+  assert.equal(partnerAdminAttempt.code, 'ADMIN_REQUIRED');
+
+  const unifiedPartner = await verifyWorkspaceSession(reg2.partner.id, dummy);
+  assert.equal(unifiedPartner.authorized, true);
+  assert.equal(unifiedPartner.isAdmin, false);
+  assert.equal(unifiedPartner.workspaceTarget, '/workspace/home');
 });
 
 console.log(`\n✅ All ${passed} Growth Partner Auth & Security tests passed!\n`);

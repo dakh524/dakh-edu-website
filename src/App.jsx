@@ -28,6 +28,7 @@ import StudentDashboard from './pages/StudentDashboard';
 // Workspace / Team Portal
 import WorkspaceLogin from './pages/WorkspaceLogin';
 import WorkspaceHome from './pages/WorkspaceHome';
+import WorkspaceAdmin from './pages/WorkspaceAdmin';
 
 function App() {
   const location = useLocation();
@@ -93,6 +94,7 @@ function App() {
             <Route path="/workspace" element={<WorkspaceLogin />} />
             <Route path="/workspace/login" element={<WorkspaceLogin />} />
             <Route path="/workspace/home" element={<WorkspaceHome />} />
+            <Route path="/workspace/admin" element={<WorkspaceAdmin />} />
           </Routes>
         </AnimatePresence>
       </main>

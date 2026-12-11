@@ -402,6 +402,128 @@ export async function verifyGrowthPartnerSession(token, client = supabaseAdmin) 
 }
 
 /**
+ * Server-side verifier for DAKH Workspace Admin (/workspace/admin).
+ * Enforces verified JWT identity + server-controlled admin authorization:
+ * - Protected super-admin emails (server env/allowlist), OR
+ * - Server-only app_metadata.role in ['admin', 'superadmin', 'ceo_admin'], OR
+ * - Verified public.team_members record with role in ['Admin', 'SuperAdmin'].
+ * NEVER trusts user-editable user_metadata.
+ */
+export async function verifyWorkspaceAdminSession(token, client = supabaseAdmin) {
+  if (!token || typeof token !== 'string') {
+    return {
+      authorized: false,
+      statusCode: 401,
+      code: 'MISSING_TOKEN',
+      error: 'Authentication required. Please sign in.'
+    };
+  }
+
+  const { data: userRes, error: authErr } = await client.auth.getUser(token);
+  if (authErr || !userRes?.user) {
+    return {
+      authorized: false,
+      statusCode: 401,
+      code: 'INVALID_SESSION',
+      error: 'Your session has expired or is invalid. Please sign in again.'
+    };
+  }
+
+  const authUser = userRes.user;
+  const email = (authUser.email || '').trim().toLowerCase();
+
+  const bannedUntil = authUser.banned_until ? new Date(authUser.banned_until) : null;
+  if (bannedUntil && !Number.isNaN(bannedUntil.getTime()) && bannedUntil > new Date()) {
+    return {
+      authorized: false,
+      statusCode: 403,
+      code: 'ACCOUNT_SUSPENDED',
+      error: 'This account is suspended.'
+    };
+  }
+
+  const adminEmails = getProtectedAdminEmails();
+  const isProtectedAdmin = Boolean(email && adminEmails.has(email));
+
+  const appRole = String(authUser.app_metadata?.role || '').trim().toLowerCase();
+  const hasServerAdminRole = ['admin', 'superadmin', 'ceo_admin'].includes(appRole);
+
+  let teamAdminRole = null;
+  if (!isProtectedAdmin && !hasServerAdminRole && email) {
+    try {
+      const { data: teamRow } = await client
+        .from('team_members')
+        .select('role, name')
+        .ilike('email', email)
+        .maybeSingle();
+      if (teamRow && ['Admin', 'SuperAdmin'].includes(String(teamRow.role || '').trim())) {
+        teamAdminRole = String(teamRow.role).trim();
+      }
+    } catch {
+      // Non-fatal if team_members unavailable
+    }
+  }
+
+  if (!isProtectedAdmin && !hasServerAdminRole && !teamAdminRole) {
+    return {
+      authorized: false,
+      statusCode: 403,
+      code: 'ADMIN_REQUIRED',
+      error: 'Forbidden: Administrator authorization is required to access Workspace Admin.'
+    };
+  }
+
+  const resolvedRole =
+    isProtectedAdmin || appRole === 'superadmin' || appRole === 'ceo_admin' || teamAdminRole === 'SuperAdmin'
+      ? 'SuperAdmin'
+      : 'Admin';
+
+  return {
+    authorized: true,
+    statusCode: 200,
+    isAdmin: true,
+    workspaceTarget: '/workspace/admin',
+    admin: {
+      id: authUser.id,
+      email,
+      fullName:
+        authUser.user_metadata?.full_name ||
+        (email === 'ceo@dakhedusolutions.in' ? 'DAKH CEO Admin' : 'DAKH Admin'),
+      role: resolvedRole,
+      isSuperAdmin: resolvedRole === 'SuperAdmin'
+    }
+  };
+}
+
+/**
+ * Unified server-side session resolver for /workspace login:
+ * - Authorized CEO / Admin -> /workspace/admin
+ * - Approved Growth Partner / Associate / Manager -> /workspace/home
+ * - Pending / Suspended / Unauthorized -> blocked with explicit error
+ */
+export async function verifyWorkspaceSession(token, client = supabaseAdmin) {
+  const adminCheck = await verifyWorkspaceAdminSession(token, client);
+  if (adminCheck.authorized) {
+    return adminCheck;
+  }
+
+  if (adminCheck.statusCode === 401 || adminCheck.code === 'ACCOUNT_SUSPENDED') {
+    return adminCheck;
+  }
+
+  const partnerCheck = await verifyGrowthPartnerSession(token, client);
+  if (partnerCheck.authorized) {
+    return {
+      ...partnerCheck,
+      isAdmin: false,
+      workspaceTarget: '/workspace/home'
+    };
+  }
+
+  return partnerCheck;
+}
+
+/**
  * Lists all registered Growth Partners & Growth Associates for Admin Dashboard.
  */
 export async function listGrowthPartners(client = supabaseAdmin) {

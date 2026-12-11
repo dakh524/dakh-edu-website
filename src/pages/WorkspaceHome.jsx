@@ -107,6 +107,10 @@ const WorkspaceHome = () => {
 
       const data = await res.json().catch(() => ({}));
       if (res.status === 401 || res.status === 403 || data.authorized === false) {
+        if (data.code === 'ADMIN_NOT_ALLOWED') {
+          navigate('/workspace/admin', { replace: true });
+          return;
+        }
         await supabase.auth.signOut();
         navigate('/workspace', { replace: true });
         return;

@@ -42,7 +42,7 @@ const WorkspaceLogin = () => {
   const [error, setError] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
 
-  // If already signed in with a valid, server-verified Approved Growth Partner session, redirect directly
+  // If already signed in with a valid, server-verified Workspace session (Admin or Approved Partner/Associate/Manager), redirect directly
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -55,11 +55,11 @@ const WorkspaceLogin = () => {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${session.access_token}`
           },
-          body: JSON.stringify({ action: 'growth_partner_session' })
+          body: JSON.stringify({ action: 'workspace_session' })
         });
         const data = await res.json().catch(() => ({}));
         if (!cancelled && res.ok && data.authorized) {
-          navigate('/workspace/home', { replace: true });
+          navigate(data.isAdmin ? '/workspace/admin' : '/workspace/home', { replace: true });
         }
       } catch {
         // Stay on login page
@@ -98,26 +98,26 @@ const WorkspaceLogin = () => {
         throw new Error(authErr?.message || 'Invalid email or password.');
       }
 
-      // Server-side authoritative verification (role + Approved status from server-only app_metadata / DB)
+      // Server-side authoritative verification (Admin -> /workspace/admin; Approved Partner/Associate/Manager -> /workspace/home)
       const verifyRes = await fetch('/api/submit-payment-utr', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${data.session.access_token}`
         },
-        body: JSON.stringify({ action: 'growth_partner_session' })
+        body: JSON.stringify({ action: 'workspace_session' })
       });
 
       const verifyData = await verifyRes.json().catch(() => ({}));
       if (!verifyRes.ok || !verifyData.authorized) {
         await supabase.auth.signOut();
         throw new Error(
-          verifyData.error || 'Your account is not authorized to access the Growth Partner workspace.'
+          verifyData.error || 'Your account is not authorized to access the DAKH Workspace.'
         );
       }
 
-      // Directly redirect to /workspace/home (no intermediate screen)
-      navigate('/workspace/home', { replace: true });
+      // Directly redirect based on server-verified role (no intermediate screen)
+      navigate(verifyData.isAdmin ? '/workspace/admin' : '/workspace/home', { replace: true });
     } catch (err) {
       setError(err.message || 'Sign in failed. Check your credentials and try again.');
     } finally {

@@ -6,7 +6,9 @@ import {
 } from './_lib/securityUtils.js';
 import {
   registerGrowthPartner,
-  verifyGrowthPartnerSession
+  verifyGrowthPartnerSession,
+  verifyWorkspaceAdminSession,
+  verifyWorkspaceSession
 } from './_lib/growthPartnerAuth.js';
 import {
   ensurePartnerDbRow,
@@ -184,6 +186,34 @@ async function handleGrowthPartnerRegister(req, res) {
   }
 }
 
+async function handleWorkspaceSession(req, res, adminOnly = false) {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+
+  try {
+    const verification = adminOnly
+      ? await verifyWorkspaceAdminSession(token)
+      : await verifyWorkspaceSession(token);
+    if (!verification.authorized) {
+      return res.status(verification.statusCode).json({
+        authorized: false,
+        code: verification.code,
+        error: verification.error
+      });
+    }
+    return res.status(200).json({
+      authorized: true,
+      isAdmin: Boolean(verification.isAdmin),
+      workspaceTarget: verification.workspaceTarget,
+      ...(verification.admin ? { admin: verification.admin } : {}),
+      ...(verification.partner ? { partner: verification.partner } : {})
+    });
+  } catch (err) {
+    console.error('[workspace_session] Error:', err);
+    return res.status(500).json({ authorized: false, error: 'Workspace session verification failed.' });
+  }
+}
+
 async function handleGrowthPartnerSession(req, res) {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
@@ -356,6 +386,14 @@ export default async function handler(req, res) {
 
   if (req.body?.action === 'growth_partner_register') {
     return handleGrowthPartnerRegister(req, res);
+  }
+
+  if (req.body?.action === 'workspace_session') {
+    return handleWorkspaceSession(req, res, false);
+  }
+
+  if (req.body?.action === 'workspace_admin_session') {
+    return handleWorkspaceSession(req, res, true);
   }
 
   if (req.body?.action === 'growth_partner_session') {
