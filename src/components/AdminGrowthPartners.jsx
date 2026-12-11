@@ -10,7 +10,8 @@ import {
   Phone,
   Mail,
   Building2,
-  AlertCircle
+  AlertCircle,
+  Ban
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
@@ -109,6 +110,44 @@ const AdminGrowthPartners = () => {
     }
   };
 
+  const handleSuspend = async (partner) => {
+    const confirmed = window.confirm(
+      `Suspend Growth Partner "${partner.fullName}" (${partner.email})?\n\n` +
+      `This will immediately revoke their workspace login access until reactivated.`
+    );
+    if (!confirmed) return;
+
+    setBusyId(partner.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await fetch('/api/issue-certificate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session?.access_token || ''}`
+        },
+        body: JSON.stringify({
+          action: 'growth_partner_suspend',
+          authUserId: partner.id
+        })
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to suspend Growth Partner.');
+      }
+
+      setNotice(data.message || `Suspended ${partner.fullName}.`);
+      await fetchPartners();
+    } catch (err) {
+      setError(err.message || 'Suspension failed.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleRemove = async (partner) => {
     const confirmed = window.confirm(
       `Permanently remove Growth Partner "${partner.fullName}" (${partner.email})?\n\n` +
@@ -148,7 +187,8 @@ const AdminGrowthPartners = () => {
   };
 
   const pendingCount = partners.filter((p) => p.status === 'Pending').length;
-  const approvedCount = partners.filter((p) => p.status !== 'Pending').length;
+  const approvedCount = partners.filter((p) => p.status === 'Approved').length;
+  const suspendedCount = partners.filter((p) => p.status === 'Suspended').length;
 
   const filtered = partners.filter((p) => {
     if (statusFilter !== 'all' && p.status !== statusFilter) return false;
@@ -191,7 +231,7 @@ const AdminGrowthPartners = () => {
 
       {/* Summary & Filters */}
       <div className="p-6 bg-slate-50/70 border-b border-slate-200 space-y-4">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div className="p-4 rounded-2xl bg-white border border-slate-200">
             <div className="text-xs font-bold text-slate-500">Total Registered</div>
             <div className="text-2xl font-black text-slate-900 mt-1">{partners.length}</div>
@@ -203,6 +243,10 @@ const AdminGrowthPartners = () => {
           <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200">
             <div className="text-xs font-bold text-emerald-700">Approved Partners</div>
             <div className="text-2xl font-black text-emerald-900 mt-1">{approvedCount}</div>
+          </div>
+          <div className="p-4 rounded-2xl bg-rose-50/70 border border-rose-200">
+            <div className="text-xs font-bold text-rose-700">Suspended</div>
+            <div className="text-2xl font-black text-rose-900 mt-1">{suspendedCount}</div>
           </div>
         </div>
 
@@ -218,11 +262,12 @@ const AdminGrowthPartners = () => {
             />
           </div>
 
-          <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-200">
+          <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-200 flex-wrap">
             {[
               { id: 'all', label: `All (${partners.length})` },
               { id: 'Pending', label: `Pending (${pendingCount})` },
-              { id: 'Approved', label: `Approved (${approvedCount})` }
+              { id: 'Approved', label: `Approved (${approvedCount})` },
+              { id: 'Suspended', label: `Suspended (${suspendedCount})` }
             ].map((f) => (
               <button
                 key={f.id}
@@ -278,6 +323,8 @@ const AdminGrowthPartners = () => {
           <div className="space-y-3">
             {filtered.map((partner) => {
               const isPending = partner.status === 'Pending';
+              const isSuspended = partner.status === 'Suspended';
+              const isApproved = partner.status === 'Approved';
               const isBusy = busyId === partner.id;
               return (
                 <div
@@ -291,10 +338,18 @@ const AdminGrowthPartners = () => {
                         className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
                           isPending
                             ? 'bg-amber-100 text-amber-800'
-                            : 'bg-emerald-100 text-emerald-800'
+                            : isSuspended
+                              ? 'bg-rose-100 text-rose-800'
+                              : 'bg-emerald-100 text-emerald-800'
                         }`}
                       >
-                        {isPending ? <Clock className="w-3 h-3" /> : <CheckCircle2 className="w-3 h-3" />}
+                        {isPending ? (
+                          <Clock className="w-3 h-3" />
+                        ) : isSuspended ? (
+                          <Ban className="w-3 h-3" />
+                        ) : (
+                          <CheckCircle2 className="w-3 h-3" />
+                        )}
                         {partner.status}
                       </span>
                     </div>
@@ -321,8 +376,8 @@ const AdminGrowthPartners = () => {
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    {isPending && (
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                    {(isPending || isSuspended) && (
                       <button
                         type="button"
                         onClick={() => handleApprove(partner)}
@@ -330,7 +385,19 @@ const AdminGrowthPartners = () => {
                         className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
                       >
                         {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-                        Approve
+                        {isSuspended ? 'Reactivate' : 'Approve'}
+                      </button>
+                    )}
+
+                    {isApproved && (
+                      <button
+                        type="button"
+                        onClick={() => handleSuspend(partner)}
+                        disabled={isBusy}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-600 text-amber-800 hover:text-white border border-amber-200 hover:border-amber-600 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Ban className="w-3.5 h-3.5" />}
+                        Suspend
                       </button>
                     )}
 

@@ -4,6 +4,10 @@ import {
   getClientIp,
   constantTimeEqual
 } from './_lib/securityUtils.js';
+import {
+  registerGrowthPartner,
+  verifyGrowthPartnerSession
+} from './_lib/growthPartnerAuth.js';
 
 async function handleStudentLogin(req, res) {
   const { identifier = '', password = '' } = req.body || {};
@@ -154,24 +158,6 @@ async function handleStudentLogin(req, res) {
 }
 
 async function handleGrowthPartnerRegister(req, res) {
-  const { fullName = '', college = '', phone = '', email = '', password = '' } = req.body || {};
-  const cleanName = typeof fullName === 'string' ? fullName.trim() : '';
-  const cleanCollege = typeof college === 'string' ? college.trim() : '';
-  const cleanPhone = typeof phone === 'string' ? phone.trim() : '';
-  const phoneDigits = cleanPhone.replace(/\D/g, '');
-  const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
-  const cleanPassword = typeof password === 'string' ? password : '';
-
-  if (!cleanName) return res.status(400).json({ error: 'Please enter your full name.' });
-  if (!cleanCollege) return res.status(400).json({ error: 'Please enter your college or institution.' });
-  if (phoneDigits.length < 10) return res.status(400).json({ error: 'Please enter a valid 10-digit mobile number.' });
-  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-    return res.status(400).json({ error: 'Please enter a valid Gmail address.' });
-  }
-  if (cleanPassword.length < 6) {
-    return res.status(400).json({ error: 'Password must be at least 6 characters.' });
-  }
-
   const rl = checkRateLimit(`gp-register:${getClientIp(req)}`, 8, 60_000);
   if (!rl.allowed) {
     return res.status(429).json({
@@ -179,57 +165,38 @@ async function handleGrowthPartnerRegister(req, res) {
     });
   }
 
-  // Prevent registering with protected admin emails
-  const protectedAdmins = [
-    process.env.VITE_ADMIN_EMAIL,
-    'ceo@dakhedusolutions.in',
-    'dakhedusolution@gmail.com',
-    'admin@dakhedusolutions.in'
-  ]
-    .filter(Boolean)
-    .map((e) => e.trim().toLowerCase());
-  if (protectedAdmins.includes(cleanEmail)) {
-    return res.status(400).json({ error: 'This email address cannot be registered as a Growth Partner.' });
-  }
-
   try {
-    const { data, error } = await supabaseAdmin.auth.admin.createUser({
-      email: cleanEmail,
-      password: cleanPassword,
-      email_confirm: true,
-      user_metadata: {
-        full_name: cleanName,
-        college: cleanCollege,
-        phone: cleanPhone,
-        role: 'growth_partner',
-        partner_status: 'Pending',
-        registered_at: new Date().toISOString()
-      }
-    });
-
-    if (error) {
-      if (/already|exists|registered/i.test(error.message || '')) {
-        return res.status(409).json({
-          error: 'An account with this Gmail already exists. Please sign in or contact +91 877 831 7180.'
-        });
-      }
-      throw error;
+    const result = await registerGrowthPartner(req.body || {});
+    if (!result.ok) {
+      return res.status(result.statusCode).json({ error: result.error });
     }
-
-    return res.status(200).json({
-      success: true,
-      partner: {
-        id: data.user?.id,
-        fullName: cleanName,
-        college: cleanCollege,
-        phone: cleanPhone,
-        email: cleanEmail,
-        status: 'Pending'
-      }
-    });
+    return res.status(200).json({ success: true, partner: result.partner });
   } catch (err) {
     console.error('[growth_partner_register] Error:', err);
     return res.status(500).json({ error: err.message || 'Registration failed. Please try again.' });
+  }
+}
+
+async function handleGrowthPartnerSession(req, res) {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+
+  try {
+    const verification = await verifyGrowthPartnerSession(token);
+    if (!verification.authorized) {
+      return res.status(verification.statusCode).json({
+        authorized: false,
+        code: verification.code,
+        error: verification.error
+      });
+    }
+    return res.status(200).json({
+      authorized: true,
+      partner: verification.partner
+    });
+  } catch (err) {
+    console.error('[growth_partner_session] Error:', err);
+    return res.status(500).json({ authorized: false, error: 'Session verification failed.' });
   }
 }
 
@@ -271,6 +238,10 @@ export default async function handler(req, res) {
 
   if (req.body?.action === 'growth_partner_register') {
     return handleGrowthPartnerRegister(req, res);
+  }
+
+  if (req.body?.action === 'growth_partner_session') {
+    return handleGrowthPartnerSession(req, res);
   }
 
   const rl = checkRateLimit(`utr:${getClientIp(req)}`, 15, 60_000);

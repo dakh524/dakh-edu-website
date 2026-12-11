@@ -13,6 +13,12 @@ import {
   buildAuthCleanupDryRunPreview,
   executeSafeAuthCleanupForUser
 } from './_lib/authCleanup.js';
+import {
+  listGrowthPartners,
+  approveGrowthPartner,
+  suspendGrowthPartner,
+  removeGrowthPartnerSafely
+} from './_lib/growthPartnerAuth.js';
 
 async function loadInternEvidence(regId, student) {
   let approvedSubmissionsCount = 0;
@@ -133,37 +139,9 @@ export default async function handler(req, res) {
         return res.status(200).json({ success: true, ...previewData });
       }
 
-      // Mode: List Growth Partners stored in Supabase Auth
+      // Mode: List Growth Partners stored in Supabase Auth & growth_partners table
       if (queryMode === 'growth_partners_list') {
-        const allUsers = [];
-        let page = 1;
-        while (page <= 10) {
-          const { data: listData, error: listErr } = await supabaseAdmin.auth.admin.listUsers({
-            page,
-            perPage: 1000
-          });
-          if (listErr) throw listErr;
-          const batch = listData?.users || [];
-          allUsers.push(...batch);
-          if (batch.length < 1000) break;
-          page += 1;
-        }
-
-        const partners = allUsers
-          .filter((u) => String(u.user_metadata?.role || '').toLowerCase() === 'growth_partner')
-          .map((u) => ({
-            id: u.id,
-            fullName: u.user_metadata?.full_name || u.email,
-            college: u.user_metadata?.college || '—',
-            phone: u.user_metadata?.phone || '—',
-            email: u.email || '',
-            status: u.user_metadata?.partner_status || 'Approved',
-            registeredAt: u.user_metadata?.registered_at || u.created_at,
-            approvedAt: u.user_metadata?.approved_at || null,
-            lastSignInAt: u.last_sign_in_at || null
-          }))
-          .sort((a, b) => new Date(b.registeredAt || 0) - new Date(a.registeredAt || 0));
-
+        const partners = await listGrowthPartners();
         res.setHeader('Content-Type', 'application/json');
         res.setHeader('Cache-Control', 'no-store');
         return res.status(200).json({ success: true, partners });
@@ -387,85 +365,36 @@ export default async function handler(req, res) {
     }
 
     // =========================================================================
-    // POST: Growth Partner Admin Management (Approve | Remove from Supabase Auth)
+    // POST: Growth Partner Admin Management (Approve | Suspend | Safe Remove)
     // =========================================================================
     if (rawBody.action === 'growth_partner_approve') {
       res.setHeader('Content-Type', 'application/json');
-      const targetUid = rawBody.authUserId;
-      if (!targetUid) {
-        return res.status(400).json({ success: false, error: 'Missing authUserId.' });
-      }
-
-      const { data: userRes, error: getErr } = await supabaseAdmin.auth.admin.getUserById(targetUid);
-      if (getErr || !userRes?.user) {
-        return res.status(404).json({ success: false, error: 'Growth Partner account not found.' });
-      }
-
-      const existingMeta = userRes.user.user_metadata || {};
-      if (String(existingMeta.role || '').toLowerCase() !== 'growth_partner') {
-        return res.status(400).json({ success: false, error: 'Target user is not a Growth Partner.' });
-      }
-
-      const { error: updErr } = await supabaseAdmin.auth.admin.updateUserById(targetUid, {
-        email_confirm: true,
-        user_metadata: {
-          ...existingMeta,
-          partner_status: 'Approved',
-          approved_at: new Date().toISOString(),
-          approved_by: user.email || 'admin'
-        }
+      const result = await approveGrowthPartner(rawBody.authUserId, user.email || 'admin');
+      return res.status(result.statusCode).json({
+        success: result.ok,
+        message: result.message,
+        error: result.error
       });
+    }
 
-      if (updErr) {
-        return res.status(500).json({ success: false, error: updErr.message || 'Failed to approve partner.' });
-      }
-
-      return res.status(200).json({
-        success: true,
-        message: `Approved Growth Partner ${existingMeta.full_name || userRes.user.email}.`
+    if (rawBody.action === 'growth_partner_suspend') {
+      res.setHeader('Content-Type', 'application/json');
+      const result = await suspendGrowthPartner(rawBody.authUserId, user.email || 'admin');
+      return res.status(result.statusCode).json({
+        success: result.ok,
+        message: result.message,
+        error: result.error
       });
     }
 
     if (rawBody.action === 'growth_partner_remove') {
       res.setHeader('Content-Type', 'application/json');
-      const targetUid = rawBody.authUserId;
-      if (!targetUid) {
-        return res.status(400).json({ success: false, error: 'Missing authUserId.' });
-      }
-
-      const { data: userRes, error: getErr } = await supabaseAdmin.auth.admin.getUserById(targetUid);
-      if (getErr || !userRes?.user) {
-        return res.status(404).json({ success: false, error: 'Growth Partner account not found.' });
-      }
-
-      const targetEmail = (userRes.user.email || '').trim().toLowerCase();
-      const targetRole = String(userRes.user.user_metadata?.role || '').toLowerCase();
-
-      // Strict guard: never delete an Admin or non-Growth Partner account via this action
-      if (allowedAdmins.map((e) => e.toLowerCase()).includes(targetEmail) || targetRole !== 'growth_partner') {
-        return res.status(403).json({
-          success: false,
-          error: 'Forbidden: Only Growth Partner accounts can be removed from this section.'
-        });
-      }
-
-      // Defense-in-depth: unlink any accidental students.auth_id before deleting Auth user
-      await supabaseAdmin
-        .from('students')
-        .update({ auth_id: null })
-        .eq('auth_id', targetUid);
-
-      const { error: delErr } = await supabaseAdmin.auth.admin.deleteUser(targetUid);
-      if (delErr) {
-        return res.status(500).json({
-          success: false,
-          error: delErr.message || 'Failed to delete Growth Partner from Supabase Auth.'
-        });
-      }
-
-      return res.status(200).json({
-        success: true,
-        message: `Removed Growth Partner ${targetEmail} completely from Supabase.`
+      const result = await removeGrowthPartnerSafely(rawBody.authUserId, user.email || 'admin');
+      return res.status(result.statusCode).json({
+        success: result.ok,
+        authDeleted: result.authDeleted,
+        message: result.message,
+        error: result.error
       });
     }
 

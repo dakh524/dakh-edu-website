@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowLeft,
@@ -8,8 +8,6 @@ import {
   Loader2,
   CheckCircle2,
   AlertCircle,
-  ArrowRight,
-  LogOut,
   Mail,
   Lock,
   User,
@@ -20,9 +18,10 @@ import {
 import { supabase } from '../lib/supabase';
 
 const WHATSAPP_APPROVAL_NUMBER = '918778317180';
-const WHATSAPP_APPROVAL_DISPLAY = '+91 877 831 7180';
+const WHATSAPP_APPROVAL_DISPLAY = '+91 8778317180';
 
 const WorkspaceLogin = () => {
+  const navigate = useNavigate();
   const [mode, setMode] = useState('signin'); // 'signin' | 'register' | 'register_done' | 'forgot'
 
   // Form states
@@ -37,19 +36,34 @@ const WorkspaceLogin = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
-  const [partnerUser, setPartnerUser] = useState(null);
 
+  // If already signed in with a valid, server-verified Approved Growth Partner session, redirect directly
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (
-        session?.user &&
-        session.user.user_metadata?.role === 'growth_partner' &&
-        session.user.user_metadata?.partner_status !== 'Pending'
-      ) {
-        setPartnerUser(session.user);
+    let cancelled = false;
+    (async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (cancelled || !session?.access_token) return;
+      try {
+        const res = await fetch('/api/submit-payment-utr', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.access_token}`
+          },
+          body: JSON.stringify({ action: 'growth_partner_session' })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!cancelled && res.ok && data.authorized) {
+          navigate('/workspace/home', { replace: true });
+        }
+      } catch {
+        // Stay on login page
       }
-    });
-  }, []);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [navigate]);
 
   const resetMessages = () => {
     setError(null);
@@ -75,27 +89,30 @@ const WorkspaceLogin = () => {
         password: cleanPassword,
       });
 
-      if (authErr) {
-        throw new Error(authErr.message || 'Invalid email or password.');
+      if (authErr || !data?.session?.access_token) {
+        throw new Error(authErr?.message || 'Invalid email or password.');
       }
 
-      // Guard: Admin accounts remain strictly separated from the Growth Partner Workspace
-      const adminEmail = (import.meta.env.VITE_ADMIN_EMAIL || '').toLowerCase();
-      const signedEmail = (data?.user?.email || '').toLowerCase();
-      if (signedEmail === 'ceo@dakhedusolutions.in' || (adminEmail && signedEmail === adminEmail)) {
-        await supabase.auth.signOut();
-        throw new Error('This portal is exclusively for DAKH Growth Partners.');
-      }
+      // Server-side authoritative verification (role + Approved status from server-only app_metadata / DB)
+      const verifyRes = await fetch('/api/submit-payment-utr', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${data.session.access_token}`
+        },
+        body: JSON.stringify({ action: 'growth_partner_session' })
+      });
 
-      // Guard: Pending Growth Partners must be verified and approved by DAKH Admin first
-      if (data?.user?.user_metadata?.partner_status === 'Pending') {
+      const verifyData = await verifyRes.json().catch(() => ({}));
+      if (!verifyRes.ok || !verifyData.authorized) {
         await supabase.auth.signOut();
         throw new Error(
-          `Your Growth Partner registration is pending approval. Please share your details on WhatsApp (${WHATSAPP_APPROVAL_DISPLAY}) so our team can verify and approve your access.`
+          verifyData.error || 'Your account is not authorized to access the Growth Partner workspace.'
         );
       }
 
-      setPartnerUser(data.user);
+      // Directly redirect to /workspace/home (no intermediate screen)
+      navigate('/workspace/home', { replace: true });
     } catch (err) {
       setError(err.message || 'Sign in failed. Check your credentials and try again.');
     } finally {
@@ -198,13 +215,6 @@ const WorkspaceLogin = () => {
     }
   };
 
-  const handleSignOut = async () => {
-    await supabase.auth.signOut();
-    setPartnerUser(null);
-    setPassword('');
-    resetMessages();
-  };
-
   const inputBase =
     'w-full pl-11 pr-4 py-3 rounded-xl bg-slate-50/90 border border-slate-200/90 text-slate-900 placeholder-slate-400 text-sm font-medium focus:bg-white focus:border-purple-600 focus:ring-4 focus:ring-purple-600/10 focus:outline-none transition-all';
 
@@ -291,51 +301,8 @@ const WorkspaceLogin = () => {
 
           {/* Elevated Crisp White Auth Surface */}
           <div className="w-full max-w-[440px] mx-auto my-6 lg:my-auto bg-white rounded-[24px] border border-slate-200/80 shadow-[0_18px_50px_-18px_rgba(15,23,42,0.10)] p-7 sm:p-9">
-            {partnerUser ? (
-              <motion.div
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.2 }}
-                className="space-y-6"
-              >
-                <div>
-                  <div className="inline-flex items-center gap-2 text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full text-xs font-bold mb-4">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    Workspace session active
-                  </div>
-                  <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                    Welcome, {partnerUser.user_metadata?.full_name || 'Growth Partner'}
-                  </h2>
-                  <p className="text-slate-500 text-sm mt-1">
-                    {partnerUser.email}
-                  </p>
-                </div>
-
-                <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-4">
-                  <p className="text-sm text-slate-600 leading-relaxed">
-                    Your Growth Partner account is approved and ready. Open your DAKH Workspace to continue.
-                  </p>
-                  <Link
-                    to="/workspace/home"
-                    className="w-full inline-flex items-center justify-center gap-2 bg-[#6d28d9] hover:bg-[#5b21b6] text-white font-bold text-sm py-3.5 px-5 rounded-xl shadow-sm transition-colors"
-                  >
-                    Open Workspace
-                    <ArrowRight className="w-4 h-4" />
-                  </Link>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleSignOut}
-                  className="inline-flex items-center gap-2 text-sm font-semibold text-slate-500 hover:text-slate-900 transition-colors cursor-pointer"
-                >
-                  <LogOut className="w-4 h-4" />
-                  Sign out
-                </button>
-              </motion.div>
-            ) : (
-              <div>
-                {/* Crisp Mode Switcher (Sign in / Register) */}
+            <div>
+              {/* Crisp Mode Switcher (Sign in / Register) */}
                 {mode !== 'forgot' && mode !== 'register_done' && (
                   <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200/70 mb-7">
                     <button
@@ -764,8 +731,7 @@ const WorkspaceLogin = () => {
                     </motion.form>
                   )}
                 </AnimatePresence>
-              </div>
-            )}
+            </div>
           </div>
 
           {/* Minimal Footer */}

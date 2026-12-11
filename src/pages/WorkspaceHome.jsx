@@ -5,30 +5,61 @@ import { supabase } from '../lib/supabase';
 
 const WorkspaceHome = () => {
   const navigate = useNavigate();
-  const [user, setUser] = useState(null);
+  const [partner, setPartner] = useState(null);
   const [checking, setChecking] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+
+    const verifyActivePartnerSession = async () => {
       const { data: { session } } = await supabase.auth.getSession();
       if (cancelled) return;
 
-      const u = session?.user;
-      if (
-        !u ||
-        u.user_metadata?.role !== 'growth_partner' ||
-        u.user_metadata?.partner_status === 'Pending'
-      ) {
+      if (!session?.access_token) {
         navigate('/workspace', { replace: true });
         return;
       }
 
-      setUser(u);
-      setChecking(false);
-    })();
+      try {
+        // Authoritative server-side verification (blocks Suspended/Pending/Unauthorized immediately)
+        const res = await fetch('/api/submit-payment-utr', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.access_token}`
+          },
+          body: JSON.stringify({ action: 'growth_partner_session' })
+        });
+
+        const data = await res.json().catch(() => ({}));
+        if (cancelled) return;
+
+        if (!res.ok || !data.authorized || !data.partner) {
+          await supabase.auth.signOut();
+          navigate('/workspace', { replace: true });
+          return;
+        }
+
+        setPartner(data.partner);
+        setChecking(false);
+      } catch {
+        if (!cancelled) {
+          navigate('/workspace', { replace: true });
+        }
+      }
+    };
+
+    verifyActivePartnerSession();
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_OUT') {
+        navigate('/workspace', { replace: true });
+      }
+    });
+
     return () => {
       cancelled = true;
+      subscription?.unsubscribe();
     };
   }, [navigate]);
 
@@ -44,8 +75,6 @@ const WorkspaceHome = () => {
       </div>
     );
   }
-
-  const displayName = user?.user_metadata?.full_name || 'Growth Partner';
 
   return (
     <div className="min-h-[100dvh] bg-[#f6f5fa] flex flex-col">
@@ -64,7 +93,7 @@ const WorkspaceHome = () => {
 
         <div className="flex items-center gap-3">
           <span className="hidden sm:inline text-xs font-semibold text-slate-500">
-            {user?.email}
+            {partner?.email}
           </span>
           <button
             type="button"
@@ -84,7 +113,7 @@ const WorkspaceHome = () => {
             <Handshake className="w-10 h-10 text-purple-700" strokeWidth={1.75} />
           </div>
           <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-950 tracking-tight">
-            Welcome, {displayName}
+            Welcome, {partner?.fullName || 'Growth Partner'}
           </h1>
           <p className="text-slate-500 text-sm sm:text-base mt-2.5">
             Your DAKH Growth Partner workspace is ready.
