@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowLeft,
@@ -22,7 +22,9 @@ const WHATSAPP_APPROVAL_DISPLAY = '+91 8778317180';
 
 const WorkspaceLogin = () => {
   const navigate = useNavigate();
-  const [mode, setMode] = useState('signin'); // 'signin' | 'register' | 'register_done' | 'forgot'
+  const [searchParams] = useSearchParams();
+  const initialInvite = (searchParams.get('invite') || '').trim().toUpperCase();
+  const [mode, setMode] = useState(initialInvite ? 'register' : 'signin'); // 'signin' | 'register' | 'register_done' | 'forgot'
 
   // Form states
   const [fullName, setFullName] = useState('');
@@ -30,6 +32,7 @@ const WorkspaceLogin = () => {
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [inviteCode, setInviteCode] = useState(initialInvite);
   const [showPassword, setShowPassword] = useState(false);
 
   // Status states
@@ -162,6 +165,7 @@ const WorkspaceLogin = () => {
           phone: phone.trim(),
           email: cleanEmail,
           password,
+          inviteCode: inviteCode.trim().toUpperCase(),
         }),
       });
 
@@ -180,15 +184,17 @@ const WorkspaceLogin = () => {
   };
 
   const buildPartnerWhatsAppUrl = () => {
+    const roleLabel = inviteCode.trim() ? 'Growth Associate' : 'Growth Partner';
     const message = [
-      'Hi DAKH Team, I have registered as a Growth Partner.',
+      `Hi DAKH Team, I have registered as a ${roleLabel}.`,
       '',
       `Name: ${fullName.trim()}`,
       `College: ${college.trim()}`,
       `Mobile Number: ${phone.trim()}`,
       `Gmail: ${email.trim().toLowerCase()}`,
+      ...(inviteCode.trim() ? [`Team Invite Code: ${inviteCode.trim().toUpperCase()}`] : []),
       '',
-      'Please verify my details and approve my Growth Partner Workspace access.'
+      `Please verify my details and approve my ${roleLabel} Workspace access.`
     ].join('\n');
     return `https://wa.me/${WHATSAPP_APPROVAL_NUMBER}?text=${encodeURIComponent(message)}`;
   };
@@ -419,6 +425,20 @@ const WorkspaceLogin = () => {
                         </div>
                       </div>
 
+                      <div>
+                        <label htmlFor="reg-invite" className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Team Invite Code <span className="font-medium text-slate-400">(Optional — for Growth Associates)</span>
+                        </label>
+                        <input
+                          id="reg-invite"
+                          type="text"
+                          value={inviteCode}
+                          onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+                          placeholder="e.g. TEAM-A1B2C3 (leave blank for Growth Partner)"
+                          className="w-full px-4 py-3 rounded-xl bg-slate-50/90 border border-slate-200/90 text-slate-900 placeholder-slate-400 text-sm font-medium focus:bg-white focus:border-purple-600 focus:ring-4 focus:ring-purple-600/10 focus:outline-none transition-all uppercase"
+                        />
+                      </div>
+
                       <button
                         type="submit"
                         disabled={loading}
@@ -561,6 +581,20 @@ const WorkspaceLogin = () => {
                         </div>
                       </div>
 
+                      <div>
+                        <label htmlFor="reg-invite" className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Team Invite Code <span className="font-medium text-slate-400">(Optional — for Growth Associates)</span>
+                        </label>
+                        <input
+                          id="reg-invite"
+                          type="text"
+                          value={inviteCode}
+                          onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+                          placeholder="e.g. TEAM-A1B2C3 (leave blank for Growth Partner)"
+                          className="w-full px-4 py-3 rounded-xl bg-slate-50/90 border border-slate-200/90 text-slate-900 placeholder-slate-400 text-sm font-medium focus:bg-white focus:border-purple-600 focus:ring-4 focus:ring-purple-600/10 focus:outline-none transition-all uppercase"
+                        />
+                      </div>
+
                       <button
                         type="submit"
                         disabled={loading}
@@ -701,6 +735,20 @@ const WorkspaceLogin = () => {
                             className={inputBase}
                           />
                         </div>
+                      </div>
+
+                      <div>
+                        <label htmlFor="reg-invite" className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Team Invite Code <span className="font-medium text-slate-400">(Optional — for Growth Associates)</span>
+                        </label>
+                        <input
+                          id="reg-invite"
+                          type="text"
+                          value={inviteCode}
+                          onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+                          placeholder="e.g. TEAM-A1B2C3 (leave blank for Growth Partner)"
+                          className="w-full px-4 py-3 rounded-xl bg-slate-50/90 border border-slate-200/90 text-slate-900 placeholder-slate-400 text-sm font-medium focus:bg-white focus:border-purple-600 focus:ring-4 focus:ring-purple-600/10 focus:outline-none transition-all uppercase"
+                        />
                       </div>
 
                       <button

@@ -209,7 +209,19 @@ const ApplyInternship = () => {
     department: '',
     year: '',
     domain: '',
-    referral: '',
+    referral: (() => {
+      try {
+        const urlRef = new URLSearchParams(window.location.search).get('ref');
+        if (urlRef && urlRef.trim()) {
+          const clean = urlRef.trim().toUpperCase();
+          sessionStorage.setItem('dakh_ref_code', clean);
+          return clean;
+        }
+        return sessionStorage.getItem('dakh_ref_code') || '';
+      } catch {
+        return '';
+      }
+    })(),
     utr: '',
     paymentCompleted: false
   });

@@ -8,6 +8,12 @@ import {
   registerGrowthPartner,
   verifyGrowthPartnerSession
 } from './_lib/growthPartnerAuth.js';
+import {
+  ensurePartnerDbRow,
+  loadGrowthHubDashboard,
+  requestPartnerWithdrawal,
+  submitMissingReferralClaim
+} from './_lib/growthHubEngine.js';
 
 async function handleStudentLogin(req, res) {
   const { identifier = '', password = '' } = req.body || {};
@@ -225,6 +231,102 @@ async function handleGrowthPartnerSession(req, res) {
  *  404 { error } — registration not found
  *  500 { error } — server error
  */
+async function handleGrowthHubAction(req, res, action) {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+
+  try {
+    const verification = await verifyGrowthPartnerSession(token);
+    if (!verification.authorized) {
+      return res.status(verification.statusCode).json({
+        success: false,
+        authorized: false,
+        code: verification.code,
+        error: verification.error
+      });
+    }
+
+    const partner = verification.partner;
+
+    if (action === 'growth_hub_dashboard') {
+      const dashboard = await loadGrowthHubDashboard(partner);
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(200).json({ success: true, ...dashboard });
+    }
+
+    const dbRow = await ensurePartnerDbRow(partner);
+
+    if (action === 'growth_hub_withdraw') {
+      const result = await requestPartnerWithdrawal({
+        partnerDbId: dbRow?.id,
+        amount: req.body?.amount,
+        upiId: req.body?.upiId,
+        actorEmail: partner.email
+      });
+      return res.status(result.statusCode).json({
+        success: result.ok,
+        withdrawal: result.withdrawal,
+        message: result.message,
+        error: result.error
+      });
+    }
+
+    if (action === 'growth_hub_claim') {
+      const result = await submitMissingReferralClaim({
+        partnerDbId: dbRow?.id,
+        studentEmail: req.body?.studentEmail,
+        studentPhone: req.body?.studentPhone,
+        proofNote: req.body?.proofNote,
+        actorEmail: partner.email
+      });
+      return res.status(result.statusCode).json({
+        success: result.ok,
+        claim: result.claim,
+        message: result.message,
+        error: result.error
+      });
+    }
+
+    if (action === 'growth_hub_profile_update') {
+      const cleanName = String(req.body?.fullName || partner.fullName || '').trim();
+      const cleanCollege = String(req.body?.college || partner.college || '').trim();
+      const cleanPhone = String(req.body?.phone || partner.phone || '').trim();
+      const cleanUpi = String(req.body?.upiId || '').trim();
+
+      if (!cleanName) return res.status(400).json({ success: false, error: 'Full name cannot be empty.' });
+
+      await supabaseAdmin.auth.admin.updateUserById(partner.id, {
+        user_metadata: {
+          full_name: cleanName,
+          college: cleanCollege,
+          phone: cleanPhone,
+          upi_id: cleanUpi
+        }
+      });
+
+      if (dbRow?.id) {
+        await supabaseAdmin
+          .from('growth_partners')
+          .update({
+            full_name: cleanName,
+            college: cleanCollege,
+            phone: cleanPhone,
+            upi_id: cleanUpi || null,
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', dbRow.id);
+      }
+
+      return res.status(200).json({ success: true, message: 'Profile updated successfully.' });
+    }
+
+    return res.status(400).json({ success: false, error: 'Unsupported Growth Hub action.' });
+  } catch (err) {
+    console.error(`[${action}] Error:`, err);
+    return res.status(500).json({ success: false, error: err.message || 'Workspace request failed.' });
+  }
+}
+
 export default async function handler(req, res) {
   res.setHeader('Content-Type', 'application/json');
 
@@ -242,6 +344,15 @@ export default async function handler(req, res) {
 
   if (req.body?.action === 'growth_partner_session') {
     return handleGrowthPartnerSession(req, res);
+  }
+
+  if (
+    req.body?.action === 'growth_hub_dashboard' ||
+    req.body?.action === 'growth_hub_withdraw' ||
+    req.body?.action === 'growth_hub_claim' ||
+    req.body?.action === 'growth_hub_profile_update'
+  ) {
+    return handleGrowthHubAction(req, res, req.body.action);
   }
 
   const rl = checkRateLimit(`utr:${getClientIp(req)}`, 15, 60_000);

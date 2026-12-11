@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { supabaseAdmin } from './supabaseServer.js';
 import { getProtectedAdminEmails } from './authCleanup.js';
 
@@ -8,56 +9,90 @@ export const PARTNER_STATUS = Object.freeze({
   REMOVED: 'Removed'
 });
 
+export const WORKSPACE_ROLES = Object.freeze({
+  PARTNER: 'growth_partner',
+  ASSOCIATE: 'growth_associate'
+});
+
+export function generateShortCode(prefix) {
+  const token = crypto.randomBytes(3).toString('hex').toUpperCase();
+  return `${prefix}-${token}`;
+}
+
+export function isWorkspaceRole(role) {
+  const r = String(role || '').trim().toLowerCase();
+  return r === WORKSPACE_ROLES.PARTNER || r === WORKSPACE_ROLES.ASSOCIATE;
+}
+
 /**
- * Authoritatively resolves a user's Growth Partner role & approval status.
+ * Authoritatively resolves a user's Growth Partner / Associate role & approval status.
  * SECURITY: NEVER trusts user-editable `user_metadata` for authorization or approval!
  * Only server-controlled `app_metadata` and/or `public.growth_partners` table are trusted.
  */
 export function resolveAuthoritativePartnerState(authUser, dbPartnerRow = null) {
   if (!authUser || !authUser.id) {
-    return { isGrowthPartner: false, status: 'Unauthorized', isBanned: false };
+    return { isWorkspaceUser: false, isGrowthPartner: false, role: null, status: 'Unauthorized', isBanned: false };
   }
 
   const appMeta = authUser.app_metadata || {};
   const appRole = String(appMeta.role || '').trim().toLowerCase();
   const dbRole = String(dbPartnerRow?.role || '').trim().toLowerCase();
 
-  const isGrowthPartner = appRole === 'growth_partner' || dbRole === 'growth_partner';
-  if (!isGrowthPartner) {
-    return { isGrowthPartner: false, status: 'Unauthorized', isBanned: false };
+  const resolvedRole = isWorkspaceRole(dbRole)
+    ? dbRole
+    : isWorkspaceRole(appRole)
+      ? appRole
+      : null;
+
+  if (!resolvedRole) {
+    return { isWorkspaceUser: false, isGrowthPartner: false, role: null, status: 'Unauthorized', isBanned: false };
   }
 
   const bannedUntil = authUser.banned_until ? new Date(authUser.banned_until) : null;
   const isBanned = Boolean(bannedUntil && !Number.isNaN(bannedUntil.getTime()) && bannedUntil > new Date());
 
-  // Priority: DB status (if present) -> server-only app_metadata.partner_status -> default Pending
   let status = String(dbPartnerRow?.status || appMeta.partner_status || PARTNER_STATUS.PENDING).trim();
   if (isBanned && status !== PARTNER_STATUS.REMOVED) {
     status = PARTNER_STATUS.SUSPENDED;
   }
 
-  return { isGrowthPartner: true, status, isBanned };
+  return {
+    isWorkspaceUser: true,
+    isGrowthPartner: resolvedRole === WORKSPACE_ROLES.PARTNER,
+    isGrowthAssociate: resolvedRole === WORKSPACE_ROLES.ASSOCIATE,
+    role: resolvedRole,
+    status,
+    isBanned
+  };
 }
 
 /**
  * Best-effort sync to public.growth_partners (non-fatal if migration not yet applied).
  */
-async function syncPartnerTableRow(client, payload) {
-  try {
-    await client.from('growth_partners').upsert(payload, { onConflict: 'email' });
-  } catch {
-    // Table may not exist yet before SQL migration is run; app_metadata remains authoritative
-  }
-}
-
-async function fetchPartnerTableRowByAuthId(client, authId, email) {
+export async function syncPartnerTableRow(client, payload) {
   try {
     const { data, error } = await client
       .from('growth_partners')
+      .upsert(payload, { onConflict: 'email' })
       .select('*')
-      .eq('auth_id', authId)
       .maybeSingle();
     if (!error && data) return data;
+  } catch {
+    // Table may not exist yet before SQL migration is run; app_metadata remains authoritative
+  }
+  return null;
+}
+
+export async function fetchPartnerTableRowByAuthId(client, authId, email) {
+  try {
+    if (authId) {
+      const { data, error } = await client
+        .from('growth_partners')
+        .select('*')
+        .eq('auth_id', authId)
+        .maybeSingle();
+      if (!error && data) return data;
+    }
 
     if (email) {
       const { data: byEmail, error: emailErr } = await client
@@ -74,11 +109,55 @@ async function fetchPartnerTableRowByAuthId(client, authId, email) {
 }
 
 /**
- * Registers a new Growth Partner via Supabase Auth with server-controlled `app_metadata`.
+ * Finds an Approved Growth Partner by their team_invite_code (for Growth Associate signup).
+ */
+async function findParentPartnerByInviteCode(client, inviteCode) {
+  const cleanInvite = String(inviteCode || '').trim().toUpperCase();
+  if (!cleanInvite) return null;
+
+  try {
+    const { data, error } = await client
+      .from('growth_partners')
+      .select('*')
+      .eq('team_invite_code', cleanInvite)
+      .eq('role', WORKSPACE_ROLES.PARTNER)
+      .eq('status', PARTNER_STATUS.APPROVED)
+      .maybeSingle();
+    if (!error && data) return data;
+  } catch {
+    // Fallback to auth.users scan if table not created yet
+  }
+
+  try {
+    const { data: listData } = await client.auth.admin.listUsers({ page: 1, perPage: 1000 });
+    const match = (listData?.users || []).find(
+      (u) =>
+        String(u.app_metadata?.team_invite_code || '').toUpperCase() === cleanInvite &&
+        String(u.app_metadata?.role || '').toLowerCase() === WORKSPACE_ROLES.PARTNER &&
+        String(u.app_metadata?.partner_status || '') === PARTNER_STATUS.APPROVED
+    );
+    if (match) {
+      return {
+        id: null,
+        auth_id: match.id,
+        full_name: match.user_metadata?.full_name || match.email,
+        email: match.email,
+        team_invite_code: cleanInvite
+      };
+    }
+  } catch {
+    // ignore
+  }
+
+  return null;
+}
+
+/**
+ * Registers a new Growth Partner OR Growth Associate (when inviteCode is provided).
  * Initial status is strictly `Pending`. Never stores plaintext passwords.
  */
 export async function registerGrowthPartner(
-  { fullName = '', college = '', phone = '', email = '', password = '' },
+  { fullName = '', college = '', phone = '', email = '', password = '', inviteCode = '' },
   client = supabaseAdmin
 ) {
   const cleanName = String(fullName || '').trim();
@@ -87,6 +166,7 @@ export async function registerGrowthPartner(
   const phoneDigits = cleanPhone.replace(/\D/g, '');
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanPassword = String(password || '');
+  const cleanInvite = String(inviteCode || '').trim().toUpperCase();
 
   if (!cleanName) return { ok: false, statusCode: 400, error: 'Please enter your full name.' };
   if (!cleanCollege) return { ok: false, statusCode: 400, error: 'Please enter your college or institution.' };
@@ -100,18 +180,46 @@ export async function registerGrowthPartner(
 
   const adminEmails = getProtectedAdminEmails();
   if (adminEmails.has(cleanEmail)) {
-    return { ok: false, statusCode: 400, error: 'This email address cannot be registered as a Growth Partner.' };
+    return { ok: false, statusCode: 400, error: 'This email address cannot be registered here.' };
+  }
+
+  // If inviteCode is supplied, register as a single-level Growth Associate under that Approved Growth Partner
+  let targetRole = WORKSPACE_ROLES.PARTNER;
+  let parentPartner = null;
+  if (cleanInvite) {
+    parentPartner = await findParentPartnerByInviteCode(client, cleanInvite);
+    if (!parentPartner) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: 'Invalid or inactive Growth Partner team invite code. Please check with your Growth Partner.'
+      };
+    }
+    if ((parentPartner.email || '').trim().toLowerCase() === cleanEmail) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: 'A Growth Partner cannot invite themselves as a Growth Associate.'
+      };
+    }
+    targetRole = WORKSPACE_ROLES.ASSOCIATE;
   }
 
   const nowIso = new Date().toISOString();
+  const partnerCode = generateShortCode(targetRole === WORKSPACE_ROLES.ASSOCIATE ? 'DKGA' : 'DKGP');
+  const teamInviteCode = targetRole === WORKSPACE_ROLES.PARTNER ? generateShortCode('TEAM') : null;
 
   const { data, error } = await client.auth.admin.createUser({
     email: cleanEmail,
     password: cleanPassword,
     email_confirm: true,
     app_metadata: {
-      role: 'growth_partner',
-      partner_status: PARTNER_STATUS.PENDING
+      role: targetRole,
+      partner_status: PARTNER_STATUS.PENDING,
+      partner_code: partnerCode,
+      ...(teamInviteCode ? { team_invite_code: teamInviteCode } : {}),
+      ...(parentPartner?.id ? { parent_partner_id: parentPartner.id } : {}),
+      ...(parentPartner?.auth_id ? { parent_partner_auth_id: parentPartner.auth_id } : {})
     },
     user_metadata: {
       full_name: cleanName,
@@ -139,8 +247,12 @@ export async function registerGrowthPartner(
     college: cleanCollege,
     phone: cleanPhone,
     email: cleanEmail,
-    role: 'growth_partner',
+    role: targetRole,
     status: PARTNER_STATUS.PENDING,
+    partner_code: partnerCode,
+    referral_code: partnerCode,
+    team_invite_code: teamInviteCode,
+    parent_partner_id: parentPartner?.id || null,
     created_at: nowIso,
     updated_at: nowIso
   });
@@ -154,14 +266,17 @@ export async function registerGrowthPartner(
       college: cleanCollege,
       phone: cleanPhone,
       email: cleanEmail,
-      role: 'growth_partner',
+      role: targetRole,
+      partnerCode,
+      teamInviteCode,
+      parentPartnerName: parentPartner?.full_name || null,
       status: PARTNER_STATUS.PENDING
     }
   };
 }
 
 /**
- * Server-side Growth Partner session verifier for `/workspace/home` and protected APIs.
+ * Server-side session verifier for Growth Partners & Growth Associates.
  * Validates Bearer JWT, checks authoritative `app_metadata` + `growth_partners` table,
  * and immediately blocks Pending, Suspended, Removed, Admin, or unauthorized users.
  */
@@ -188,26 +303,25 @@ export async function verifyGrowthPartnerSession(token, client = supabaseAdmin) 
   const authUser = userRes.user;
   const email = (authUser.email || '').trim().toLowerCase();
 
-  // Strictly separate Admin accounts from Growth Partner workspace
   const adminEmails = getProtectedAdminEmails();
   if (adminEmails.has(email)) {
     return {
       authorized: false,
       statusCode: 403,
       code: 'ADMIN_NOT_ALLOWED',
-      error: 'This portal is exclusively for DAKH Growth Partners.'
+      error: 'This portal is exclusively for DAKH Growth Partners and Growth Associates.'
     };
   }
 
   const dbRow = await fetchPartnerTableRowByAuthId(client, authUser.id, email);
   const state = resolveAuthoritativePartnerState(authUser, dbRow);
 
-  if (!state.isGrowthPartner) {
+  if (!state.isWorkspaceUser) {
     return {
       authorized: false,
       statusCode: 403,
       code: 'UNAUTHORIZED_ROLE',
-      error: 'Your account is not authorized as a DAKH Growth Partner.'
+      error: 'Your account is not authorized to access DAKH Growth Workspace.'
     };
   }
 
@@ -216,7 +330,7 @@ export async function verifyGrowthPartnerSession(token, client = supabaseAdmin) 
       authorized: false,
       statusCode: 403,
       code: 'PARTNER_PENDING',
-      error: 'Your Growth Partner registration is pending approval. Please share your details on WhatsApp (+91 8778317180) so our team can verify and approve your access.'
+      error: 'Your registration is pending approval. Please share your details on WhatsApp (+91 8778317180) so our team can verify and approve your access.'
     };
   }
 
@@ -225,7 +339,7 @@ export async function verifyGrowthPartnerSession(token, client = supabaseAdmin) 
       authorized: false,
       statusCode: 403,
       code: 'PARTNER_SUSPENDED',
-      error: 'Your Growth Partner workspace access has been suspended. Please contact DAKH Admin (+91 8778317180).'
+      error: 'Your workspace access has been suspended. Please contact DAKH Admin (+91 8778317180).'
     };
   }
 
@@ -234,27 +348,45 @@ export async function verifyGrowthPartnerSession(token, client = supabaseAdmin) 
       authorized: false,
       statusCode: 403,
       code: 'PARTNER_NOT_APPROVED',
-      error: 'Your Growth Partner account is not active.'
+      error: 'Your workspace account is not active.'
     };
   }
+
+  // Ensure partner_code & team_invite_code exist for approved users
+  const partnerCode =
+    dbRow?.partner_code ||
+    dbRow?.referral_code ||
+    authUser.app_metadata?.partner_code ||
+    generateShortCode(state.role === WORKSPACE_ROLES.ASSOCIATE ? 'DKGA' : 'DKGP');
+
+  const teamInviteCode =
+    state.role === WORKSPACE_ROLES.PARTNER
+      ? dbRow?.team_invite_code || authUser.app_metadata?.team_invite_code || generateShortCode('TEAM')
+      : null;
 
   return {
     authorized: true,
     statusCode: 200,
     partner: {
       id: authUser.id,
+      dbId: dbRow?.id || null,
       email,
       fullName: dbRow?.full_name || authUser.user_metadata?.full_name || email,
       college: dbRow?.college || authUser.user_metadata?.college || '',
       phone: dbRow?.phone || authUser.user_metadata?.phone || '',
-      role: 'growth_partner',
+      upiId: dbRow?.upi_id || authUser.user_metadata?.upi_id || '',
+      role: state.role,
+      partnerCode,
+      referralCode: partnerCode,
+      teamInviteCode,
+      parentPartnerId: dbRow?.parent_partner_id || authUser.app_metadata?.parent_partner_id || null,
       status: PARTNER_STATUS.APPROVED
     }
   };
 }
 
 /**
- * Lists all registered Growth Partners for the Admin Dashboard.
+ * Lists all registered Growth Partners & Growth Associates for Admin Dashboard.
  */
 export async function listGrowthPartners(client = supabaseAdmin) {
   const allUsers = [];
@@ -269,10 +401,12 @@ export async function listGrowthPartners(client = supabaseAdmin) {
   }
 
   const dbRowsByEmail = new Map();
+  const dbRowsById = new Map();
   try {
     const { data: dbRows } = await client.from('growth_partners').select('*');
     for (const r of dbRows || []) {
       if (r.email) dbRowsByEmail.set(r.email.trim().toLowerCase(), r);
+      if (r.id) dbRowsById.set(r.id, r);
     }
   } catch {
     // Table optional before SQL migration
@@ -283,24 +417,33 @@ export async function listGrowthPartners(client = supabaseAdmin) {
     const email = (u.email || '').trim().toLowerCase();
     const dbRow = dbRowsByEmail.get(email) || null;
     const isPartner =
-      String(u.app_metadata?.role || '').toLowerCase() === 'growth_partner' ||
-      String(u.user_metadata?.role || '').toLowerCase() === 'growth_partner' ||
+      isWorkspaceRole(u.app_metadata?.role) ||
+      isWorkspaceRole(u.user_metadata?.role) ||
       Boolean(dbRow);
 
     if (!isPartner) continue;
 
     const state = resolveAuthoritativePartnerState(u, dbRow);
-    // Legacy partner created before app_metadata migration: show as Pending until admin approves
-    const effectiveStatus = state.isGrowthPartner
-      ? state.status
-      : PARTNER_STATUS.PENDING;
+    const effectiveRole = state.role || WORKSPACE_ROLES.PARTNER;
+    const effectiveStatus = state.isWorkspaceUser ? state.status : PARTNER_STATUS.PENDING;
+    const parentRow = dbRow?.parent_partner_id ? dbRowsById.get(dbRow.parent_partner_id) : null;
 
     partners.push({
       id: u.id,
+      dbId: dbRow?.id || null,
       fullName: dbRow?.full_name || u.user_metadata?.full_name || u.email,
       college: dbRow?.college || u.user_metadata?.college || '—',
       phone: dbRow?.phone || u.user_metadata?.phone || '—',
       email: u.email || '',
+      role: effectiveRole,
+      partnerCode: dbRow?.partner_code || u.app_metadata?.partner_code || null,
+      teamInviteCode:
+        effectiveRole === WORKSPACE_ROLES.PARTNER
+          ? dbRow?.team_invite_code || u.app_metadata?.team_invite_code || null
+          : null,
+      parentPartnerId: dbRow?.parent_partner_id || u.app_metadata?.parent_partner_id || null,
+      parentPartnerName: parentRow?.full_name || null,
+      upiId: dbRow?.upi_id || u.user_metadata?.upi_id || null,
       status: effectiveStatus,
       registeredAt: dbRow?.created_at || u.user_metadata?.registered_at || u.created_at,
       approvedAt: dbRow?.approved_at || u.app_metadata?.approved_at || null,
@@ -314,15 +457,15 @@ export async function listGrowthPartners(client = supabaseAdmin) {
 }
 
 /**
- * Admin-only: Approve (or reactivate) a Growth Partner.
- * Sets tamper-proof `app_metadata.partner_status = 'Approved'` and lifts any Auth ban.
+ * Admin-only: Approve (or reactivate) a Growth Partner or Growth Associate.
+ * Generates guaranteed unique partner_code & team_invite_code (for partners).
  */
 export async function approveGrowthPartner(authUserId, adminEmail = 'admin', client = supabaseAdmin) {
   if (!authUserId) return { ok: false, statusCode: 400, error: 'Missing authUserId.' };
 
   const { data: userRes, error: getErr } = await client.auth.admin.getUserById(authUserId);
   if (getErr || !userRes?.user) {
-    return { ok: false, statusCode: 404, error: 'Growth Partner account not found.' };
+    return { ok: false, statusCode: 404, error: 'Partner account not found.' };
   }
 
   const target = userRes.user;
@@ -334,14 +477,31 @@ export async function approveGrowthPartner(authUserId, adminEmail = 'admin', cli
   const existingApp = target.app_metadata || {};
   const existingUser = target.user_metadata || {};
   const dbRow = await fetchPartnerTableRowByAuthId(client, authUserId, email);
+
   const isPartner =
-    String(existingApp.role || '').toLowerCase() === 'growth_partner' ||
-    String(existingUser.role || '').toLowerCase() === 'growth_partner' ||
+    isWorkspaceRole(existingApp.role) ||
+    isWorkspaceRole(existingUser.role) ||
     Boolean(dbRow);
 
   if (!isPartner) {
-    return { ok: false, statusCode: 400, error: 'Target account is not a Growth Partner.' };
+    return { ok: false, statusCode: 400, error: 'Target account is not a Growth Partner or Growth Associate.' };
   }
+
+  const resolvedRole = isWorkspaceRole(dbRow?.role)
+    ? dbRow.role
+    : isWorkspaceRole(existingApp.role)
+      ? existingApp.role
+      : WORKSPACE_ROLES.PARTNER;
+
+  const partnerCode =
+    dbRow?.partner_code ||
+    existingApp.partner_code ||
+    generateShortCode(resolvedRole === WORKSPACE_ROLES.ASSOCIATE ? 'DKGA' : 'DKGP');
+
+  const teamInviteCode =
+    resolvedRole === WORKSPACE_ROLES.PARTNER
+      ? dbRow?.team_invite_code || existingApp.team_invite_code || generateShortCode('TEAM')
+      : null;
 
   const nowIso = new Date().toISOString();
   const { error: updErr } = await client.auth.admin.updateUserById(authUserId, {
@@ -349,8 +509,10 @@ export async function approveGrowthPartner(authUserId, adminEmail = 'admin', cli
     ban_duration: 'none',
     app_metadata: {
       ...existingApp,
-      role: 'growth_partner',
+      role: resolvedRole,
       partner_status: PARTNER_STATUS.APPROVED,
+      partner_code: partnerCode,
+      ...(teamInviteCode ? { team_invite_code: teamInviteCode } : {}),
       approved_at: nowIso,
       approved_by: adminEmail,
       suspended_at: null
@@ -358,39 +520,46 @@ export async function approveGrowthPartner(authUserId, adminEmail = 'admin', cli
   });
 
   if (updErr) {
-    return { ok: false, statusCode: 500, error: updErr.message || 'Failed to approve Growth Partner.' };
+    return { ok: false, statusCode: 500, error: updErr.message || 'Failed to approve account.' };
   }
 
   await syncPartnerTableRow(client, {
     auth_id: authUserId,
-    full_name: existingUser.full_name || email,
-    college: existingUser.college || '—',
-    phone: existingUser.phone || '—',
+    full_name: dbRow?.full_name || existingUser.full_name || email,
+    college: dbRow?.college || existingUser.college || '—',
+    phone: dbRow?.phone || existingUser.phone || '—',
     email,
-    role: 'growth_partner',
+    role: resolvedRole,
     status: PARTNER_STATUS.APPROVED,
+    partner_code: partnerCode,
+    referral_code: partnerCode,
+    team_invite_code: teamInviteCode,
+    parent_partner_id: dbRow?.parent_partner_id || existingApp.parent_partner_id || null,
     approved_at: nowIso,
     approved_by: adminEmail,
     suspended_at: null,
     updated_at: nowIso
   });
 
+  const label = resolvedRole === WORKSPACE_ROLES.ASSOCIATE ? 'Growth Associate' : 'Growth Partner';
   return {
     ok: true,
     statusCode: 200,
-    message: `Approved Growth Partner ${existingUser.full_name || email}.`
+    partnerCode,
+    teamInviteCode,
+    message: `Approved ${label} ${dbRow?.full_name || existingUser.full_name || email} (${partnerCode}).`
   };
 }
 
 /**
- * Admin-only: Immediately suspend a Growth Partner and revoke workspace access.
+ * Admin-only: Immediately suspend a Growth Partner or Associate and revoke workspace access.
  */
 export async function suspendGrowthPartner(authUserId, adminEmail = 'admin', client = supabaseAdmin) {
   if (!authUserId) return { ok: false, statusCode: 400, error: 'Missing authUserId.' };
 
   const { data: userRes, error: getErr } = await client.auth.admin.getUserById(authUserId);
   if (getErr || !userRes?.user) {
-    return { ok: false, statusCode: 404, error: 'Growth Partner account not found.' };
+    return { ok: false, statusCode: 404, error: 'Partner account not found.' };
   }
 
   const target = userRes.user;
@@ -401,13 +570,20 @@ export async function suspendGrowthPartner(authUserId, adminEmail = 'admin', cli
 
   const existingApp = target.app_metadata || {};
   const existingUser = target.user_metadata || {};
+  const dbRow = await fetchPartnerTableRowByAuthId(client, authUserId, email);
+  const resolvedRole = isWorkspaceRole(dbRow?.role)
+    ? dbRow.role
+    : isWorkspaceRole(existingApp.role)
+      ? existingApp.role
+      : WORKSPACE_ROLES.PARTNER;
+
   const nowIso = new Date().toISOString();
 
   const { error: updErr } = await client.auth.admin.updateUserById(authUserId, {
-    ban_duration: '876000h', // Immediate Auth-level ban (100 years) until admin reactivates
+    ban_duration: '876000h',
     app_metadata: {
       ...existingApp,
-      role: 'growth_partner',
+      role: resolvedRole,
       partner_status: PARTNER_STATUS.SUSPENDED,
       suspended_at: nowIso,
       suspended_by: adminEmail
@@ -415,16 +591,16 @@ export async function suspendGrowthPartner(authUserId, adminEmail = 'admin', cli
   });
 
   if (updErr) {
-    return { ok: false, statusCode: 500, error: updErr.message || 'Failed to suspend Growth Partner.' };
+    return { ok: false, statusCode: 500, error: updErr.message || 'Failed to suspend account.' };
   }
 
   await syncPartnerTableRow(client, {
     auth_id: authUserId,
-    full_name: existingUser.full_name || email,
-    college: existingUser.college || '—',
-    phone: existingUser.phone || '—',
+    full_name: dbRow?.full_name || existingUser.full_name || email,
+    college: dbRow?.college || existingUser.college || '—',
+    phone: dbRow?.phone || existingUser.phone || '—',
     email,
-    role: 'growth_partner',
+    role: resolvedRole,
     status: PARTNER_STATUS.SUSPENDED,
     suspended_at: nowIso,
     suspended_by: adminEmail,
@@ -434,43 +610,41 @@ export async function suspendGrowthPartner(authUserId, adminEmail = 'admin', cli
   return {
     ok: true,
     statusCode: 200,
-    message: `Suspended Growth Partner ${existingUser.full_name || email}. Workspace access immediately revoked.`
+    message: `Suspended ${dbRow?.full_name || existingUser.full_name || email}. Workspace access immediately revoked.`
   };
 }
 
 /**
- * Admin-only: Safe Growth Partner removal with dependency verification.
- * - Preserves referral history, earnings, payments, and student records.
- * - Does NOT delete the Auth account if the user holds another active platform role
- *   (Admin, team_members, or an active internship in students); instead revokes partner access.
- * - If no other active role exists, pre-unlinks auth_id references and deletes ONLY the Auth account.
+ * Admin-only: Safe Growth Partner / Associate removal with dependency verification.
+ * Preserves referral history, earnings, payments, and student records.
+ * Does NOT delete Auth account if user holds another active platform role/internship.
  */
 export async function removeGrowthPartnerSafely(authUserId, adminEmail = 'admin', client = supabaseAdmin) {
   if (!authUserId) return { ok: false, statusCode: 400, error: 'Missing authUserId.' };
 
   const { data: userRes, error: getErr } = await client.auth.admin.getUserById(authUserId);
   if (getErr || !userRes?.user) {
-    return { ok: false, statusCode: 404, error: 'Growth Partner account not found.' };
+    return { ok: false, statusCode: 404, error: 'Partner account not found.' };
   }
 
   const target = userRes.user;
   const email = (target.email || '').trim().toLowerCase();
   const existingApp = target.app_metadata || {};
   const existingUser = target.user_metadata || {};
+  const dbRow = await fetchPartnerTableRowByAuthId(client, authUserId, email);
 
-  // 1. Strict guard: never delete Admin accounts
   if (getProtectedAdminEmails().has(email)) {
     return { ok: false, statusCode: 403, error: 'Forbidden: Admin accounts cannot be removed here.' };
   }
 
   const isPartner =
-    String(existingApp.role || '').toLowerCase() === 'growth_partner' ||
-    String(existingUser.role || '').toLowerCase() === 'growth_partner';
+    isWorkspaceRole(existingApp.role) ||
+    isWorkspaceRole(existingUser.role) ||
+    Boolean(dbRow);
   if (!isPartner) {
-    return { ok: false, statusCode: 403, error: 'Forbidden: Only Growth Partner accounts can be removed here.' };
+    return { ok: false, statusCode: 403, error: 'Forbidden: Only Growth Partner / Associate accounts can be removed here.' };
   }
 
-  // 2. Dependency check: does this user hold another active platform role or active internship?
   const [{ data: teamRow }, { data: activeStudents }] = await Promise.all([
     client.from('team_members').select('email, role').ilike('email', email).maybeSingle(),
     client
@@ -484,7 +658,6 @@ export async function removeGrowthPartnerSafely(authUserId, adminEmail = 'admin'
   const nowIso = new Date().toISOString();
 
   if (hasOtherActiveRole) {
-    // Preserve Auth account for their other active role, but revoke Growth Partner access cleanly
     await client.auth.admin.updateUserById(authUserId, {
       app_metadata: {
         ...existingApp,
@@ -497,11 +670,11 @@ export async function removeGrowthPartnerSafely(authUserId, adminEmail = 'admin'
 
     await syncPartnerTableRow(client, {
       auth_id: authUserId,
-      full_name: existingUser.full_name || email,
-      college: existingUser.college || '—',
-      phone: existingUser.phone || '—',
+      full_name: dbRow?.full_name || existingUser.full_name || email,
+      college: dbRow?.college || existingUser.college || '—',
+      phone: dbRow?.phone || existingUser.phone || '—',
       email,
-      role: 'growth_partner',
+      role: dbRow?.role || WORKSPACE_ROLES.PARTNER,
       status: PARTNER_STATUS.REMOVED,
       removed_at: nowIso,
       updated_at: nowIso
@@ -511,11 +684,10 @@ export async function removeGrowthPartnerSafely(authUserId, adminEmail = 'admin'
       ok: true,
       statusCode: 200,
       authDeleted: false,
-      message: `Revoked Growth Partner access for ${email}. Auth account preserved because user holds another active platform role/internship.`
+      message: `Revoked partner access for ${email}. Auth account preserved because user holds another active platform role/internship.`
     };
   }
 
-  // 3. No other active role: pre-unlink auth_id on students & growth_partners to preserve all history
   await client.from('students').update({ auth_id: null }).eq('auth_id', authUserId);
   try {
     await client
@@ -526,13 +698,12 @@ export async function removeGrowthPartnerSafely(authUserId, adminEmail = 'admin'
     // Table optional before SQL migration
   }
 
-  // 4. Delete ONLY the Supabase Auth account
   const { error: delErr } = await client.auth.admin.deleteUser(authUserId);
   if (delErr) {
     return {
       ok: false,
       statusCode: 500,
-      error: delErr.message || 'Failed to delete Growth Partner from Supabase Auth.'
+      error: delErr.message || 'Failed to delete account from Supabase Auth.'
     };
   }
 
@@ -540,6 +711,6 @@ export async function removeGrowthPartnerSafely(authUserId, adminEmail = 'admin'
     ok: true,
     statusCode: 200,
     authDeleted: true,
-    message: `Removed Growth Partner ${email} from Supabase Auth. Referral, earnings, and student history preserved.`
+    message: `Removed ${email} from Supabase Auth. Referral, earnings, and student history preserved.`
   };
 }

@@ -19,6 +19,13 @@ import {
   suspendGrowthPartner,
   removeGrowthPartnerSafely
 } from './_lib/growthPartnerAuth.js';
+import {
+  creditCommissionForApprovedRegistration,
+  reverseCommissionForRegistration,
+  processPartnerWithdrawal,
+  recordReferralAttribution,
+  logGrowthAudit
+} from './_lib/growthHubEngine.js';
 
 async function loadInternEvidence(regId, student) {
   let approvedSubmissionsCount = 0;
@@ -145,6 +152,62 @@ export default async function handler(req, res) {
         res.setHeader('Content-Type', 'application/json');
         res.setHeader('Cache-Control', 'no-store');
         return res.status(200).json({ success: true, partners });
+      }
+
+      // Mode: Full Admin Growth Hub Overview (Partners, Associates, Referrals, Withdrawals, Claims, Campaigns)
+      if (queryMode === 'growth_hub_admin_overview') {
+        const partners = await listGrowthPartners();
+        let attributions = [];
+        let withdrawals = [];
+        let claims = [];
+        let campaigns = [];
+        let migrationRequired = false;
+
+        try {
+          const [aRes, wRes, cRes, campRes] = await Promise.all([
+            supabaseAdmin
+              .from('growth_referral_attributions')
+              .select('*, registrations(full_name, email, domain, plan_price, status, created_at)')
+              .order('created_at', { ascending: false })
+              .limit(150),
+            supabaseAdmin
+              .from('growth_withdrawals')
+              .select('*, growth_partners(full_name, email, partner_code, role)')
+              .order('created_at', { ascending: false })
+              .limit(100),
+            supabaseAdmin
+              .from('growth_referral_claims')
+              .select('*, growth_partners(full_name, email, partner_code, role)')
+              .order('created_at', { ascending: false })
+              .limit(100),
+            supabaseAdmin
+              .from('growth_campaigns')
+              .select('*')
+              .order('created_at', { ascending: true })
+          ]);
+          if (aRes.error || wRes.error || campRes.error) {
+            migrationRequired = true;
+          } else {
+            attributions = aRes.data || [];
+            withdrawals = wRes.data || [];
+            claims = cRes.data || [];
+            campaigns = campRes.data || [];
+          }
+        } catch {
+          migrationRequired = true;
+        }
+
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(200).json({
+          success: true,
+          migrationRequired,
+          partners,
+          attributions,
+          withdrawals,
+          claims,
+          campaigns
+        });
       }
 
       if (!regId) {
@@ -395,6 +458,156 @@ export default async function handler(req, res) {
         authDeleted: result.authDeleted,
         message: result.message,
         error: result.error
+      });
+    }
+
+    if (rawBody.action === 'growth_hub_withdrawal_process') {
+      res.setHeader('Content-Type', 'application/json');
+      const result = await processPartnerWithdrawal({
+        withdrawalId: rawBody.withdrawalId,
+        decision: rawBody.decision,
+        upiReference: rawBody.upiReference,
+        adminNote: rawBody.adminNote,
+        actorEmail: user.email || 'admin'
+      });
+      return res.status(result.statusCode).json({
+        success: result.ok,
+        message: result.message,
+        error: result.error
+      });
+    }
+
+    if (rawBody.action === 'growth_hub_campaign_save') {
+      res.setHeader('Content-Type', 'application/json');
+      const name = String(rawBody.name || '').trim();
+      const programFee = Number(rawBody.programFee ?? 399);
+      const directCommission = Number(rawBody.directCommission ?? 100);
+      const associateCommission = Number(rawBody.associateCommission ?? 70);
+      const teamCommission = Number(rawBody.teamCommission ?? 30);
+      const status = ['Active', 'Paused', 'Archived'].includes(rawBody.status) ? rawBody.status : 'Active';
+      const description = String(rawBody.description || '').trim();
+
+      if (!name) return res.status(400).json({ success: false, error: 'Campaign name is required.' });
+      if (directCommission > 100 || associateCommission + teamCommission > 100) {
+        return res.status(400).json({
+          success: false,
+          error: 'Total commission cannot exceed ₹100 per eligible ₹399 registration.'
+        });
+      }
+
+      const slug =
+        String(rawBody.slug || '')
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-') ||
+        `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36)}`;
+
+      const rowPayload = {
+        name,
+        slug,
+        description,
+        program_fee: programFee,
+        direct_commission: directCommission,
+        associate_commission: associateCommission,
+        team_commission: teamCommission,
+        status,
+        created_by: user.email || 'admin',
+        updated_at: new Date().toISOString()
+      };
+
+      const { data: saved, error: saveErr } = rawBody.id
+        ? await supabaseAdmin.from('growth_campaigns').update(rowPayload).eq('id', rawBody.id).select('*').single()
+        : await supabaseAdmin.from('growth_campaigns').insert(rowPayload).select('*').single();
+
+      if (saveErr) return res.status(500).json({ success: false, error: saveErr.message });
+
+      await logGrowthAudit(supabaseAdmin, {
+        actorEmail: user.email || 'admin',
+        action: rawBody.id ? 'CAMPAIGN_UPDATED' : 'CAMPAIGN_CREATED',
+        targetType: 'campaign',
+        targetId: saved.id,
+        details: rowPayload
+      });
+
+      return res.status(200).json({ success: true, campaign: saved, message: `Saved campaign "${name}".` });
+    }
+
+    if (rawBody.action === 'growth_hub_commission_reverse') {
+      res.setHeader('Content-Type', 'application/json');
+      const result = await reverseCommissionForRegistration(
+        rawBody.registrationId,
+        rawBody.reason || 'Refunded or cancelled registration',
+        user.email || 'admin'
+      );
+      return res.status(result.statusCode).json({
+        success: result.ok,
+        message: result.message,
+        error: result.error
+      });
+    }
+
+    if (rawBody.action === 'growth_hub_verify_commission') {
+      res.setHeader('Content-Type', 'application/json');
+      const result = await creditCommissionForApprovedRegistration(rawBody.registrationId, user.email || 'admin');
+      return res.status(result.credited ? 200 : 400).json({
+        success: result.credited,
+        ...result,
+        error: result.credited ? undefined : result.reason || result.error
+      });
+    }
+
+    if (rawBody.action === 'growth_hub_claim_review') {
+      res.setHeader('Content-Type', 'application/json');
+      const { claimId, decision, adminNote = '' } = rawBody;
+      if (!claimId || (decision !== 'Approved' && decision !== 'Rejected')) {
+        return res.status(400).json({ success: false, error: 'Valid claimId and decision (Approved/Rejected) required.' });
+      }
+
+      const { data: claim } = await supabaseAdmin
+        .from('growth_referral_claims')
+        .select('*, growth_partners(partner_code, referral_code)')
+        .eq('id', claimId)
+        .maybeSingle();
+
+      if (!claim) return res.status(404).json({ success: false, error: 'Claim not found.' });
+      if (claim.status !== 'Pending') {
+        return res.status(400).json({ success: false, error: `Claim is already ${claim.status}.` });
+      }
+
+      if (decision === 'Approved' && claim.registration_id) {
+        const refCode = claim.growth_partners?.partner_code || claim.growth_partners?.referral_code;
+        if (refCode) {
+          await recordReferralAttribution({
+            registrationId: claim.registration_id,
+            referralCode: refCode,
+            studentEmail: claim.student_email,
+            studentPhone: claim.student_phone
+          });
+          await creditCommissionForApprovedRegistration(claim.registration_id, user.email || 'admin');
+        }
+      }
+
+      await supabaseAdmin
+        .from('growth_referral_claims')
+        .update({
+          status: decision,
+          admin_note: String(adminNote || '').trim() || null,
+          reviewed_by: user.email || 'admin',
+          reviewed_at: new Date().toISOString()
+        })
+        .eq('id', claimId);
+
+      await logGrowthAudit(supabaseAdmin, {
+        actorEmail: user.email || 'admin',
+        action: `CLAIM_${decision.toUpperCase()}`,
+        targetType: 'claim',
+        targetId: claimId,
+        details: { studentEmail: claim.student_email, adminNote }
+      });
+
+      return res.status(200).json({
+        success: true,
+        message: `Missing referral claim ${decision.toLowerCase()}.`
       });
     }
 

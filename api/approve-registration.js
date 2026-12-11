@@ -1,4 +1,5 @@
 import { supabaseAdmin } from './_lib/supabaseServer.js';
+import { creditCommissionForApprovedRegistration } from './_lib/growthHubEngine.js';
 
 // ---------------------------------------------------------------------------
 // Inline date helpers (pure Node.js, no external imports needed in Vercel env)
@@ -177,6 +178,13 @@ export default async function handler(req, res) {
     }
 
     const shouldSendOffer = sendOfferLetter !== false;
+
+    // 3c. Atomically & idempotently credit eligible Growth Partner / Associate referral commission
+    try {
+      await creditCommissionForApprovedRegistration(registrationId, user.email || 'admin');
+    } catch (commErr) {
+      console.warn('[approve-registration] Commission credit warning:', commErr.message);
+    }
 
     if (!shouldSendOffer) {
       // Remove the auto-enqueued PAYMENT_APPROVED job so outbox/cron NEVER sends the Offer Letter automatically

@@ -5,6 +5,7 @@ import {
   getClientIp,
   computeServerRegistrationPrice
 } from './_lib/securityUtils.js';
+import { recordReferralAttribution } from './_lib/growthHubEngine.js';
 
 /**
  * POST /api/registration-ack
@@ -145,6 +146,17 @@ export default async function handler(req, res) {
         return res.status(500).json({ error: createErr.message || 'Failed to save registration.' });
       }
 
+      // Capture & validate Growth Partner / Associate referral attribution BEFORE payment approval
+      let referralAttribution = null;
+      if (referralCode && String(referralCode).trim()) {
+        referralAttribution = await recordReferralAttribution({
+          registrationId: createdReg.id,
+          referralCode: String(referralCode).trim(),
+          studentEmail: createdReg.email,
+          studentPhone: createdReg.phone
+        });
+      }
+
       // Queue Stage 1 Acknowledgement Email
       const ackPayload = {
         fullName: createdReg.full_name,
@@ -172,7 +184,8 @@ export default async function handler(req, res) {
         success: true,
         registration: createdReg,
         serverPrice: priceEval.finalPrice,
-        appliedCoupon: priceEval.appliedCoupon
+        appliedCoupon: priceEval.appliedCoupon,
+        referralAttribution
       });
     } catch (err) {
       console.error('[create_registration] Error:', err);
