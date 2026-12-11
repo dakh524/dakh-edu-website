@@ -884,7 +884,7 @@ const AdminDashboard = () => {
         year_of_study: editRegForm.yearOfStudy,
         domain: editRegForm.domain,
         mode: editRegForm.mode,
-        intern_number: editRegForm.internNumber,
+        intern_number: data.intern_number ?? (editRegForm.internNumber?.trim() || null),
         internship_duration: editRegForm.internshipDuration,
         start_date: editRegForm.startDate || null,
         end_date: editRegForm.endDate || null,
@@ -1454,14 +1454,9 @@ const AdminDashboard = () => {
   };
 
   const handleApproveRegistration = async (student) => {
-    // 1. Intern Number
-    let internNum = student.intern_number;
-    if (!internNum) {
-      const suggestedNum = getNextSuggestedInternNumber();
-      internNum = window.prompt(`Assign unique Intern ID for ${student.full_name}:`, suggestedNum);
-      if (!internNum) return;
-      internNum = internNum.trim();
-    }
+    // 1. Preserve existing Intern Number if already assigned; otherwise let the
+    //    server RPC atomically auto-generate a collision-free unique Intern ID.
+    const internNum = (student.intern_number || '').trim() || null;
 
     // 2. Duration & start date from registration record
     const confirmedDuration = student.internship_duration || '30 Days';
@@ -1539,7 +1534,7 @@ const AdminDashboard = () => {
         },
         body: JSON.stringify({
           registrationId: student.id,
-          manualInternNumber: internNum,
+          manualInternNumber: internNum || null,
           confirmedDuration,
           confirmedStartDate: confirmedStart,  // YYYY-MM-DD
           confirmedEndDate: confirmedEnd,      // YYYY-MM-DD (inclusive, calculated)
@@ -3035,7 +3030,7 @@ const AdminDashboard = () => {
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-black text-slate-900">{approvalChoiceModal.student.full_name}</span>
                             <span className="font-mono font-bold text-purple-700 bg-white px-2 py-0.5 rounded border border-purple-200 text-[11px]">
-                              {approvalChoiceModal.internNum}
+                              {approvalChoiceModal.internNum || 'Auto-generated on approval'}
                             </span>
                           </div>
                           <p className="text-purple-800 font-semibold">{approvalChoiceModal.student.domain}</p>

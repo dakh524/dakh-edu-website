@@ -155,11 +155,17 @@ export default async function handler(req, res) {
       computedEndDate = serverComputedEnd;
     }
 
+    // Normalize manualInternNumber: blank/whitespace -> null so DB RPC auto-generates collision-free unique ID
+    const cleanManualInternNumber =
+      typeof manualInternNumber === 'string' && manualInternNumber.trim()
+        ? manualInternNumber.trim()
+        : null;
+
     // 3b. Atomically approve registration & enqueue Stage 2 job into outbox
     const { data, error } = await supabaseAdmin.rpc('approve_registration_and_enqueue_email', {
       p_reg_id: registrationId,
       p_admin_id: user.id,
-      p_manual_intern_number: manualInternNumber || null,
+      p_manual_intern_number: cleanManualInternNumber,
       p_confirmed_duration: confirmedDuration || null,
       p_confirmed_start_date: confirmedStartDate || null,
       p_confirmed_end_date: computedEndDate || null
@@ -172,6 +178,17 @@ export default async function handler(req, res) {
         return res.status(500).json({
           error: "Database function 'approve_registration_and_enqueue_email' not found in Supabase. Please run the SQL migration in Supabase SQL editor.",
           details: error.message
+        });
+      }
+      if (
+        error.code === '23505' ||
+        String(error.message || '').includes('Duplicate Intern ID') ||
+        String(error.message || '').includes('collision') ||
+        String(error.message || '').includes('ux_registrations_intern_number')
+      ) {
+        return res.status(409).json({
+          code: 'DUPLICATE_INTERN_NUMBER',
+          error: error.message
         });
       }
       return res.status(400).json({ error: error.message });

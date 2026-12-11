@@ -21,6 +21,39 @@ async function isAdminUser(user) {
   return Boolean(tm && ['admin', 'ceo', 'superadmin'].includes(tm.role?.toLowerCase()));
 }
 
+/**
+ * Resolve intern_number safely for database persistence:
+ * - Converts blank/whitespace strings to NULL for Pending/unapproved students.
+ * - Preserves existing intern_number for Approved students if override is blank.
+ * - Never fabricates random IDs during edit/save.
+ */
+export function resolveInternNumberForSave({ existingInternNumber, existingStatus, overrideInternNumber }) {
+  const existingClean =
+    typeof existingInternNumber === 'string' && existingInternNumber.trim()
+      ? existingInternNumber.trim()
+      : null;
+
+  if (overrideInternNumber === undefined) {
+    return existingClean;
+  }
+
+  const overrideClean =
+    typeof overrideInternNumber === 'string' && overrideInternNumber.trim()
+      ? overrideInternNumber.trim()
+      : null;
+
+  if (overrideClean) {
+    return overrideClean;
+  }
+
+  // Blank override: preserve existing ID if already approved, otherwise store NULL
+  if (String(existingStatus || '').toLowerCase() === 'approved' && existingClean) {
+    return existingClean;
+  }
+
+  return null;
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'GET' && req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
@@ -70,11 +103,12 @@ export default async function handler(req, res) {
     // Allow Admin overrides for live preview, custom Issue Date, and full field editing
     const overrides = userIsAdmin ? body : {};
     const resolvedFullName = (overrides.fullName ?? reg.full_name ?? '').trim();
-    const resolvedInternNumber = (
-      overrides.internNumber ??
-      reg.intern_number ??
-      `DES/INT/2026/${Math.floor(1000 + Math.random() * 9000)}`
-    ).trim();
+    const resolvedDbInternNumber = resolveInternNumberForSave({
+      existingInternNumber: reg.intern_number,
+      existingStatus: reg.status,
+      overrideInternNumber: overrides.internNumber
+    });
+    const resolvedInternNumberForPdf = resolvedDbInternNumber || 'PENDING';
     const resolvedCollege = (overrides.college ?? reg.college ?? '').trim();
     const resolvedDepartment = (overrides.department ?? reg.department ?? '').trim();
     const resolvedDomain = (overrides.domain ?? reg.domain ?? '').trim();
@@ -95,7 +129,7 @@ export default async function handler(req, res) {
     if (req.method === 'POST' && body.saveToDb && userIsAdmin) {
       const regUpdate = {
         full_name: resolvedFullName,
-        intern_number: resolvedInternNumber,
+        intern_number: resolvedDbInternNumber,
         college: resolvedCollege,
         department: resolvedDepartment,
         domain: resolvedDomain,
@@ -146,6 +180,18 @@ export default async function handler(req, res) {
         .eq('id', regId);
 
       if (updErr) {
+        const isDuplicateIntern =
+          updErr.code === '23505' ||
+          String(updErr.message || '').includes('ux_registrations_intern_number') ||
+          String(updErr.message || '').toLowerCase().includes('duplicate key');
+        if (isDuplicateIntern) {
+          return res.status(409).json({
+            code: 'DUPLICATE_INTERN_NUMBER',
+            error: resolvedDbInternNumber
+              ? `Intern ID "${resolvedDbInternNumber}" is already assigned to another student. Leave it blank to auto-generate on approval or enter a unique ID.`
+              : 'Duplicate blank Intern ID detected in database. Please run the non-destructive intern_number cleanup SQL.'
+          });
+        }
         return res.status(500).json({ error: 'Failed to save registration changes: ' + updErr.message });
       }
 
@@ -162,7 +208,7 @@ export default async function handler(req, res) {
           .update({
             full_name: resolvedFullName,
             ...(regUpdate.email ? { email: regUpdate.email } : {}),
-            intern_number: resolvedInternNumber,
+            intern_number: resolvedDbInternNumber,
             domain: resolvedDomain,
             duration: resolvedDuration,
             start_date: resolvedStartDate,
@@ -172,13 +218,17 @@ export default async function handler(req, res) {
       }
 
       if (body.saveOnly) {
-        return res.status(200).json({ success: true, message: 'Registration details saved successfully.' });
+        return res.status(200).json({
+          success: true,
+          intern_number: resolvedDbInternNumber,
+          message: 'Registration details saved successfully.'
+        });
       }
     }
 
     const pdfBuffer = await generateOfferLetterPdf({
       fullName: resolvedFullName,
-      internNumber: resolvedInternNumber,
+      internNumber: resolvedInternNumberForPdf,
       college: resolvedCollege,
       department: resolvedDepartment,
       domain: resolvedDomain,
