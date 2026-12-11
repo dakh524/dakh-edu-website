@@ -626,7 +626,7 @@ const AdminGrowthPartners = () => {
                         {pr.growth_partners?.full_name || 'Applicant'}
                       </span>
                       <span className="px-2 py-0.5 rounded-md bg-purple-100 text-purple-800 font-bold capitalize">
-                        {pr.current_role.replace('_', ' ')} → {pr.requested_role.replace('_', ' ')}
+                        {(pr.from_role || '').replace('_', ' ')} → {(pr.requested_role || '').replace('_', ' ')}
                       </span>
                       <span
                         className={`px-2 py-0.5 rounded-full font-bold ${

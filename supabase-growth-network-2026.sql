@@ -35,7 +35,7 @@ ALTER TABLE public.growth_partners
 CREATE TABLE IF NOT EXISTS public.growth_promotion_requests (
   id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
   partner_id uuid NOT NULL REFERENCES public.growth_partners(id) ON DELETE CASCADE,
-  current_role text NOT NULL CHECK (current_role IN ('growth_associate', 'growth_partner')),
+  from_role text NOT NULL CHECK (from_role IN ('growth_associate', 'growth_partner')),
   requested_role text NOT NULL CHECK (requested_role IN ('growth_partner', 'growth_manager')),
   verified_referrals_snapshot integer NOT NULL DEFAULT 0,
   active_associates_snapshot integer NOT NULL DEFAULT 0,

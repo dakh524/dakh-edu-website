@@ -1185,7 +1185,7 @@ export async function requestCareerPromotion(
     .from('growth_promotion_requests')
     .insert({
       partner_id: partnerDbId,
-      current_role: currentRole,
+      from_role: currentRole,
       requested_role: targetRole,
       verified_referrals_snapshot: verifiedCount,
       active_associates_snapshot: activeAssociatesCount,
@@ -1300,7 +1300,7 @@ export async function reviewCareerPromotion(
     targetId: requestId,
     details: {
       partnerId: reqRow.partner_id,
-      fromRole: reqRow.current_role,
+      fromRole: reqRow.from_role,
       toRole: reqRow.requested_role,
       adminNote
     }
