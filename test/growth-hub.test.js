@@ -11,7 +11,10 @@ import {
   requestCareerPromotion,
   reviewCareerPromotion,
   assignPartnerToManager,
-  saveGrowthNetworkSettings
+  saveGrowthNetworkSettings,
+  loadAdminPartnerDetails,
+  recordExternalPartnerPayment,
+  updatePartnerDesignationAdmin
 } from '../api/_lib/growthHubEngine.js';
 import {
   registerGrowthPartner,
@@ -507,6 +510,113 @@ await test('8. Partner -> Growth Manager promotion, team assignment, and read-on
   );
   assert.equal(setRes.ok, true);
   assert.equal(setRes.settings.min_referrals_for_partner, 8);
+});
+
+await test('9. Individual Partner Details, Record Payment (reconcile + direct + guards), and Designation Update', async () => {
+  // Credit ₹100 more to assocDbId (now an approved partner) so they have ₹200 available
+  db.state.growth_wallet_ledger.push({
+    id: 'led-bonus-test',
+    partner_id: assocDbId,
+    entry_type: 'DIRECT_COMMISSION',
+    amount: 100,
+    idempotency_key: 'direct_test_credit_2',
+    note: 'Verified referral commission',
+    created_at: new Date().toISOString()
+  });
+
+  // Load individual partner details
+  const detailBefore = await loadAdminPartnerDetails(assocAuthId, db);
+  assert.equal(detailBefore.ok, true);
+  assert.equal(detailBefore.partner.email, 'priya.ga@gmail.com');
+  assert.equal(detailBefore.earnings.availableBalance, 200);
+
+  // Guard 1: Minimum ₹100 policy
+  const tooSmall = await recordExternalPartnerPayment(
+    { partnerId: assocDbId, amount: 50, paymentMethod: 'UPI', utr: 'UTRSMALL001', actorEmail: 'ceo@dakhedusolutions.in' },
+    db
+  );
+  assert.equal(tooSmall.ok, false);
+  assert.equal(tooSmall.statusCode, 400);
+
+  // Guard 2: Exceeding available balance blocked (no negative wallet)
+  const overdraw = await recordExternalPartnerPayment(
+    { partnerId: assocDbId, amount: 500, paymentMethod: 'UPI', utr: 'UTROVER001', actorEmail: 'ceo@dakhedusolutions.in' },
+    db
+  );
+  assert.equal(overdraw.ok, false);
+  assert.equal(overdraw.code, 'INSUFFICIENT_BALANCE');
+
+  // Case A: Partner requests ₹100 withdrawal -> Admin records Bank Transfer payment -> reconciles withdrawal cleanly
+  const wReq = await requestPartnerWithdrawal(
+    { partnerDbId: assocDbId, amount: 100, upiId: 'priya@okicici', actorEmail: 'priya.ga@gmail.com' },
+    db
+  );
+  assert.equal(wReq.ok, true);
+
+  const recReconciled = await recordExternalPartnerPayment(
+    {
+      partnerId: assocDbId,
+      amount: 100,
+      paymentMethod: 'Bank Transfer',
+      utr: 'IMPS987654321',
+      paymentDate: '2026-12-11T10:00:00Z',
+      proofUrl: 'https://drive.google.com/file/d/proof1',
+      adminNote: 'Weekly payout settled',
+      withdrawalId: wReq.withdrawal.id,
+      actorEmail: 'ceo@dakhedusolutions.in'
+    },
+    db
+  );
+  assert.equal(recReconciled.ok, true);
+  assert.equal(recReconciled.reconciled, true);
+  assert.equal(recReconciled.wallet.availableBalance, 100);
+  assert.equal(recReconciled.wallet.reservedWithdrawalAmount, 0);
+  assert.equal(recReconciled.wallet.totalWithdrawn, 100);
+
+  // Guard 3: Duplicate UTR rejected with 409
+  const dupPay = await recordExternalPartnerPayment(
+    { partnerId: assocDbId, amount: 100, paymentMethod: 'UPI', utr: 'IMPS987654321', actorEmail: 'ceo@dakhedusolutions.in' },
+    db
+  );
+  assert.equal(dupPay.ok, false);
+  assert.equal(dupPay.statusCode, 409);
+  assert.equal(dupPay.code, 'DUPLICATE_TRANSACTION');
+
+  // Case B: Direct external UPI payout of remaining ₹100 -> availableBalance becomes ₹0, totalWithdrawn becomes ₹200
+  const recDirect = await recordExternalPartnerPayment(
+    {
+      partnerId: assocDbId,
+      amount: 100,
+      paymentMethod: 'UPI',
+      utr: 'UPI4455667788',
+      adminNote: 'Direct settlement',
+      actorEmail: 'ceo@dakhedusolutions.in'
+    },
+    db
+  );
+  assert.equal(recDirect.ok, true);
+  assert.equal(recDirect.reconciled, false);
+  assert.equal(recDirect.wallet.availableBalance, 0);
+  assert.equal(recDirect.wallet.totalWithdrawn, 200);
+
+  // Verify payments appear in partner's own dashboard + immutable audit log exists
+  const partnerSession = await verifyGrowthPartnerSession(assocAuthId, db);
+  const partnerDash = await loadGrowthHubDashboard(partnerSession.partner, db);
+  assert.equal(partnerDash.withdrawals.length, 2);
+  assert.equal(partnerDash.withdrawals.some((w) => w.upi_reference === 'IMPS987654321' && w.paymentMethod === 'Bank Transfer'), true);
+  assert.equal(partnerDash.withdrawals.some((w) => w.upi_reference === 'UPI4455667788' && w.paymentMethod === 'UPI'), true);
+
+  const detailAfter = await loadAdminPartnerDetails(assocAuthId, db);
+  assert.equal(detailAfter.paymentHistory.length, 2);
+  assert.equal(detailAfter.auditLogs.some((a) => a.action === 'EXTERNAL_PAYMENT_RECORDED'), true);
+
+  // Admin Designation Update preserves history
+  const desigRes = await updatePartnerDesignationAdmin(
+    { partnerAuthId: assocAuthId, targetRole: 'growth_manager', actorEmail: 'ceo@dakhedusolutions.in' },
+    db
+  );
+  assert.equal(desigRes.ok, true);
+  assert.equal(desigRes.role, 'growth_manager');
 });
 
 console.log(`\n✅ All ${passed} Growth Network & Hub end-to-end tests passed!\n`);

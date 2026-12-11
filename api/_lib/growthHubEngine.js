@@ -3,7 +3,8 @@ import {
   PARTNER_STATUS,
   WORKSPACE_ROLES,
   syncPartnerTableRow,
-  generateShortCode
+  generateShortCode,
+  listGrowthPartners
 } from './growthPartnerAuth.js';
 
 export const DEFAULT_COMMISSION_RULES = Object.freeze({
@@ -1057,7 +1058,16 @@ export async function loadGrowthHubDashboard(verifiedPartner, client = supabaseA
     associates,
     referrals,
     transactions: ledgerRows || [],
-    withdrawals: withdrawalRows || [],
+    withdrawals: (withdrawalRows || []).map((w) => {
+      const meta = parsePaymentMetadata(w.admin_note, w.upi_id);
+      return {
+        ...w,
+        paymentMethod: meta.paymentMethod,
+        proofUrl: meta.proofUrl,
+        parsedNote: meta.adminNote,
+        paymentDate: w.processed_at || w.created_at
+      };
+    }),
     claims: claims || [],
     campaigns: campaigns || [],
     leaderboard: {
@@ -1437,4 +1447,594 @@ export async function submitMissingReferralClaim(
   });
 
   return { ok: true, statusCode: 200, claim, message: 'Missing referral claim submitted for Admin verification.' };
+}
+
+/**
+ * Safely encodes/decodes external payment metadata (method, proof URL, notes)
+ * into growth_withdrawals.admin_note without requiring schema migrations.
+ */
+export function formatPaymentMetadata({ paymentMethod = 'UPI', proofUrl = '', adminNote = '' }) {
+  const parts = [];
+  const cleanMethod = paymentMethod === 'Bank Transfer' ? 'Bank Transfer' : 'UPI';
+  parts.push(`[Method: ${cleanMethod}]`);
+  const cleanProof = String(proofUrl || '').trim();
+  if (cleanProof) {
+    parts.push(`[Proof: ${cleanProof}]`);
+  }
+  const cleanNote = String(adminNote || '').trim();
+  if (cleanNote) {
+    parts.push(cleanNote);
+  }
+  return parts.join(' ');
+}
+
+export function parsePaymentMetadata(rawNote = '', upiId = '') {
+  const text = String(rawNote || '');
+  const methodMatch = text.match(/\[Method:\s*(UPI|Bank Transfer)\]/i);
+  const proofMatch = text.match(/\[Proof:\s*(https?:\/\/[^\s\]]+)\]/i);
+  const cleanNote = text
+    .replace(/\[Method:\s*(?:UPI|Bank Transfer)\]\s*/gi, '')
+    .replace(/\[Proof:\s*https?:\/\/[^\s\]]+\]\s*/gi, '')
+    .trim();
+
+  const paymentMethod = methodMatch
+    ? methodMatch[1].toLowerCase() === 'bank transfer'
+      ? 'Bank Transfer'
+      : 'UPI'
+    : String(upiId || '').toLowerCase().includes('bank')
+      ? 'Bank Transfer'
+      : 'UPI';
+
+  return {
+    paymentMethod,
+    proofUrl: proofMatch ? proofMatch[1] : null,
+    adminNote: cleanNote || ''
+  };
+}
+
+function isSafeHttpUrl(raw) {
+  if (!raw) return true;
+  try {
+    const u = new URL(String(raw).trim());
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Loads comprehensive individual partner details for Workspace Admin:
+ * Profile, Performance, Growth Network, Earnings, Payment History, Pending Withdrawals, Audit History.
+ */
+export async function loadAdminPartnerDetails(partnerIdentifier, client = supabaseAdmin) {
+  const target = String(partnerIdentifier || '').trim();
+  if (!target) {
+    return { ok: false, statusCode: 400, error: 'Missing partnerId parameter.' };
+  }
+
+  const allPartnersList = await listGrowthPartners(client);
+  const matched = (allPartnersList || []).find(
+    (p) => p.id === target || p.dbId === target || (p.partnerCode && p.partnerCode.toLowerCase() === target.toLowerCase())
+  );
+
+  if (!matched) {
+    return { ok: false, statusCode: 404, error: 'Growth partner not found.' };
+  }
+
+  // Ensure DB row exists so wallet/payment/network lookups always have a dbId
+  let dbPartnerId = matched.dbId || null;
+  let dbRow = null;
+  try {
+    if (dbPartnerId) {
+      const { data } = await client.from('growth_partners').select('*').eq('id', dbPartnerId).maybeSingle();
+      dbRow = data || null;
+    } else if (matched.email) {
+      const { data } = await client.from('growth_partners').select('*').ilike('email', matched.email).maybeSingle();
+      dbRow = data || null;
+      dbPartnerId = dbRow?.id || null;
+    }
+  } catch {
+    // non-fatal
+  }
+
+  let ledgerRows = [];
+  let withdrawalRows = [];
+  let attributionRows = [];
+  let allDbPartners = [];
+  let auditLogs = [];
+
+  try {
+    const [pAllRes, lRes, wRes, aRes, audRes] = await Promise.all([
+      client.from('growth_partners').select('*'),
+      dbPartnerId
+        ? client.from('growth_wallet_ledger').select('*').eq('partner_id', dbPartnerId).order('created_at', { ascending: false }).limit(200)
+        : Promise.resolve({ data: [] }),
+      dbPartnerId
+        ? client.from('growth_withdrawals').select('*').eq('partner_id', dbPartnerId).order('created_at', { ascending: false }).limit(100)
+        : Promise.resolve({ data: [] }),
+      dbPartnerId
+        ? client
+            .from('growth_referral_attributions')
+            .select('*, registrations(full_name, email, domain, status, created_at)')
+            .or(`partner_id.eq.${dbPartnerId},associate_id.eq.${dbPartnerId}`)
+            .order('created_at', { ascending: false })
+            .limit(200)
+        : Promise.resolve({ data: [] }),
+      client.from('growth_audit_logs').select('*').order('created_at', { ascending: false }).limit(150)
+    ]);
+
+    allDbPartners = Array.isArray(pAllRes?.data) ? pAllRes.data : [];
+    ledgerRows = Array.isArray(lRes?.data) ? lRes.data : [];
+    withdrawalRows = Array.isArray(wRes?.data) ? wRes.data : [];
+    attributionRows = Array.isArray(aRes?.data) ? aRes.data : [];
+    const rawAudit = Array.isArray(audRes?.data) ? audRes.data : [];
+
+    const withdrawalIdSet = new Set(withdrawalRows.map((w) => String(w.id)));
+    auditLogs = rawAudit
+      .filter((log) => {
+        const tid = String(log.target_id || '');
+        const detailsStr = JSON.stringify(log.details || {});
+        return (
+          tid === matched.id ||
+          (dbPartnerId && tid === String(dbPartnerId)) ||
+          withdrawalIdSet.has(tid) ||
+          (dbPartnerId && detailsStr.includes(String(dbPartnerId))) ||
+          (matched.email && detailsStr.toLowerCase().includes(matched.email.toLowerCase()))
+        );
+      })
+      .slice(0, 30);
+  } catch {
+    // Graceful empty fallback if tables not migrated yet
+  }
+
+  const wallet = computeWalletSummaryFromLedger(ledgerRows, withdrawalRows);
+  const eligibleForPayout = Number((wallet.availableBalance + wallet.reservedWithdrawalAmount).toFixed(2));
+
+  // Performance metrics
+  let directReferrals = 0;
+  let teamReferrals = 0;
+  let pendingRegistrations = 0;
+  let verifiedRegistrations = 0;
+  for (const attr of attributionRows) {
+    if (attr.status === 'Credited') {
+      verifiedRegistrations += 1;
+      if (attr.referral_type === 'direct' || (matched.role === WORKSPACE_ROLES.ASSOCIATE && attr.associate_id === dbPartnerId)) {
+        directReferrals += 1;
+      } else {
+        teamReferrals += 1;
+      }
+    } else if (attr.status === 'Pending') {
+      pendingRegistrations += 1;
+    }
+  }
+  const totalRegistrations = verifiedRegistrations + pendingRegistrations;
+  const conversionRate = totalRegistrations > 0 ? Math.round((verifiedRegistrations / totalRegistrations) * 100) : 0;
+
+  // Growth Network (Associates / Managed Partners / Parent Partner)
+  const associates = dbPartnerId
+    ? allDbPartners
+        .filter((p) => p.parent_partner_id === dbPartnerId && p.role === WORKSPACE_ROLES.ASSOCIATE)
+        .map((assoc) => {
+          const assocAttrs = attributionRows.filter((a) => a.associate_id === assoc.id);
+          const verified = assocAttrs.filter((a) => a.status === 'Credited').length;
+          const pending = assocAttrs.filter((a) => a.status === 'Pending').length;
+          const teamEarnings = assocAttrs
+            .filter((a) => a.status === 'Credited')
+            .reduce((sum, a) => sum + toNumber(a.team_commission, 30), 0);
+          return {
+            id: assoc.auth_id || assoc.id,
+            dbId: assoc.id,
+            fullName: assoc.full_name,
+            email: assoc.email,
+            college: assoc.college,
+            partnerCode: assoc.partner_code,
+            status: assoc.status,
+            verifiedReferrals: verified,
+            pendingReferrals: pending,
+            partnerTeamEarnings: teamEarnings
+          };
+        })
+    : [];
+
+  const managedPartners =
+    dbPartnerId && matched.role === WORKSPACE_ROLES.MANAGER
+      ? allDbPartners
+          .filter((p) => p.manager_id === dbPartnerId && p.role === WORKSPACE_ROLES.PARTNER)
+          .map((p) => ({
+            id: p.auth_id || p.id,
+            dbId: p.id,
+            fullName: p.full_name,
+            email: p.email,
+            partnerCode: p.partner_code,
+            status: p.status,
+            associatesCount: allDbPartners.filter((a) => a.parent_partner_id === p.id && a.role === WORKSPACE_ROLES.ASSOCIATE).length
+          }))
+      : [];
+
+  const parentPartnerRow = dbRow?.parent_partner_id
+    ? allDbPartners.find((p) => p.id === dbRow.parent_partner_id) || null
+    : null;
+  const managerRow = dbRow?.manager_id
+    ? allDbPartners.find((p) => p.id === dbRow.manager_id) || null
+    : null;
+
+  // Enriched Payment History
+  const paymentHistory = withdrawalRows.map((w) => {
+    const meta = parsePaymentMetadata(w.admin_note, w.upi_id);
+    return {
+      id: w.id,
+      amount: toNumber(w.amount, 0),
+      status: w.status,
+      upiId: w.upi_id,
+      paymentMethod: meta.paymentMethod,
+      utr: w.upi_reference || null,
+      proofUrl: meta.proofUrl,
+      adminNote: meta.adminNote,
+      paymentDate: w.processed_at || w.created_at,
+      requestedAt: w.created_at,
+      processedBy: w.processed_by || null
+    };
+  });
+
+  const pendingWithdrawals = paymentHistory.filter((p) => p.status === 'Pending');
+
+  return {
+    ok: true,
+    statusCode: 200,
+    partner: {
+      id: matched.id,
+      dbId: dbPartnerId,
+      fullName: dbRow?.full_name || matched.fullName,
+      email: dbRow?.email || matched.email,
+      phone: dbRow?.phone || matched.phone || '',
+      college: dbRow?.college || matched.college || '',
+      partnerCode: dbRow?.partner_code || matched.partnerCode || '',
+      teamInviteCode: dbRow?.team_invite_code || matched.teamInviteCode || null,
+      role: dbRow?.role || matched.role,
+      status: dbRow?.status || matched.status,
+      upiId: dbRow?.upi_id || matched.upiId || '',
+      createdAt: dbRow?.created_at || matched.createdAt || null,
+      parentPartner: parentPartnerRow
+        ? { id: parentPartnerRow.auth_id || parentPartnerRow.id, fullName: parentPartnerRow.full_name, partnerCode: parentPartnerRow.partner_code }
+        : null,
+      manager: managerRow
+        ? { id: managerRow.auth_id || managerRow.id, fullName: managerRow.full_name, partnerCode: managerRow.partner_code }
+        : null
+    },
+    performance: {
+      directReferrals,
+      teamReferrals,
+      pendingRegistrations,
+      verifiedRegistrations,
+      totalRegistrations,
+      conversionRate
+    },
+    network: {
+      associates,
+      managedPartners
+    },
+    earnings: {
+      ...wallet,
+      eligibleForPayout
+    },
+    paymentHistory,
+    pendingWithdrawals,
+    auditLogs
+  };
+}
+
+/**
+ * Records an externally completed UPI or Bank Transfer payout for a partner.
+ * - Enforces >= ₹100 minimum payout policy.
+ * - Prevents duplicate UTR/transaction references (409) & duplicate ledger credits via idempotency_key.
+ * - Prevents negative wallet balances and payments exceeding eligible balance.
+ * - Atomically reconciles a matching Pending withdrawal request OR deducts from available balance.
+ * - Maintains immutable ledger + growth_audit_logs trail & displays immediately on partner dashboard.
+ */
+export async function recordExternalPartnerPayment(
+  {
+    partnerId,
+    amount,
+    paymentMethod = 'UPI',
+    utr = '',
+    paymentDate = null,
+    proofUrl = '',
+    adminNote = '',
+    withdrawalId = null,
+    actorEmail = 'admin'
+  },
+  client = supabaseAdmin
+) {
+  if (!partnerId) {
+    return { ok: false, statusCode: 400, error: 'Missing partnerId.' };
+  }
+
+  const numericAmount = Number(amount);
+  if (!Number.isFinite(numericAmount) || numericAmount < DEFAULT_COMMISSION_RULES.minWithdrawal) {
+    return {
+      ok: false,
+      statusCode: 400,
+      error: `Minimum payout amount is ₹${DEFAULT_COMMISSION_RULES.minWithdrawal}.`
+    };
+  }
+  const cleanAmount = Number(numericAmount.toFixed(2));
+
+  const cleanMethod = paymentMethod === 'Bank Transfer' ? 'Bank Transfer' : 'UPI';
+  const cleanUtr = String(utr || '').trim();
+  if (cleanUtr.length < 4) {
+    return { ok: false, statusCode: 400, error: 'Please enter a valid UTR / transaction reference (at least 4 characters).' };
+  }
+
+  const cleanProof = String(proofUrl || '').trim();
+  if (cleanProof && !isSafeHttpUrl(cleanProof)) {
+    return { ok: false, statusCode: 400, error: 'Payment proof must be a valid http:// or https:// URL.' };
+  }
+
+  let resolvedPaymentDate = new Date().toISOString();
+  if (paymentDate) {
+    const parsed = new Date(paymentDate);
+    if (Number.isNaN(parsed.getTime())) {
+      return { ok: false, statusCode: 400, error: 'Invalid payment date.' };
+    }
+    resolvedPaymentDate = parsed.toISOString();
+  }
+
+  // Resolve partner DB row
+  let partnerRow = null;
+  const { data: byId } = await client.from('growth_partners').select('*').eq('id', partnerId).maybeSingle();
+  partnerRow = byId || null;
+  if (!partnerRow) {
+    const { data: byAuth } = await client.from('growth_partners').select('*').eq('auth_id', partnerId).maybeSingle();
+    partnerRow = byAuth || null;
+  }
+  if (!partnerRow) {
+    return { ok: false, statusCode: 404, error: 'Partner record not found in growth_partners.' };
+  }
+
+  // 1. Prevent duplicate transaction references across all Paid withdrawals
+  const { data: existingRef } = await client
+    .from('growth_withdrawals')
+    .select('id, status, upi_reference')
+    .ilike('upi_reference', cleanUtr)
+    .maybeSingle();
+
+  if (existingRef) {
+    return {
+      ok: false,
+      statusCode: 409,
+      code: 'DUPLICATE_TRANSACTION',
+      error: `Transaction reference "${cleanUtr}" has already been recorded. Duplicate payouts are blocked.`
+    };
+  }
+
+  // 2. Load current ledger & withdrawals to compute authoritative wallet balances
+  const [{ data: ledgerRows = [] }, { data: withdrawalRows = [] }] = await Promise.all([
+    client.from('growth_wallet_ledger').select('*').eq('partner_id', partnerRow.id),
+    client.from('growth_withdrawals').select('*').eq('partner_id', partnerRow.id)
+  ]);
+
+  const wallet = computeWalletSummaryFromLedger(ledgerRows || [], withdrawalRows || []);
+  const formattedNote = formatPaymentMetadata({
+    paymentMethod: cleanMethod,
+    proofUrl: cleanProof,
+    adminNote
+  });
+
+  // 3. Determine whether we are reconciling an existing Pending withdrawal request
+  const pendingList = (withdrawalRows || []).filter((w) => w.status === 'Pending');
+  let targetWithdrawal = null;
+
+  if (withdrawalId) {
+    targetWithdrawal = pendingList.find((w) => String(w.id) === String(withdrawalId)) || null;
+    if (!targetWithdrawal) {
+      return { ok: false, statusCode: 404, error: 'Selected pending withdrawal request was not found or is already processed.' };
+    }
+    if (Math.abs(toNumber(targetWithdrawal.amount, 0) - cleanAmount) > 0.01) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: `Amount mismatch: selected withdrawal request is for ₹${targetWithdrawal.amount}, but ₹${cleanAmount} was entered.`
+      };
+    }
+  } else {
+    // Auto-reconcile oldest Pending withdrawal with exact matching amount
+    targetWithdrawal = pendingList.find((w) => Math.abs(toNumber(w.amount, 0) - cleanAmount) <= 0.01) || null;
+  }
+
+  let recordedWithdrawal = null;
+
+  if (targetWithdrawal) {
+    // Reconcile Pending withdrawal (funds were already reserved when requested -> 0-delta ledger completion)
+    const { data: updatedW, error: updErr } = await client
+      .from('growth_withdrawals')
+      .update({
+        status: 'Paid',
+        upi_reference: cleanUtr,
+        admin_note: formattedNote,
+        processed_by: actorEmail,
+        processed_at: resolvedPaymentDate
+      })
+      .eq('id', targetWithdrawal.id)
+      .select('*')
+      .single();
+
+    if (updErr) return { ok: false, statusCode: 500, error: updErr.message };
+    recordedWithdrawal = updatedW || { ...targetWithdrawal, status: 'Paid', upi_reference: cleanUtr };
+
+    await client.from('growth_wallet_ledger').upsert(
+      {
+        partner_id: partnerRow.id,
+        entry_type: 'WITHDRAWAL_PAID',
+        amount: 0,
+        withdrawal_id: targetWithdrawal.id,
+        idempotency_key: `withdraw_paid:${targetWithdrawal.id}`,
+        note: `Paid ₹${cleanAmount} via ${cleanMethod} • Ref: ${cleanUtr}`,
+        created_by: actorEmail
+      },
+      { onConflict: 'idempotency_key', ignoreDuplicates: true }
+    );
+  } else {
+    // Direct external payout against availableBalance (never allow negative wallet!)
+    if (cleanAmount > wallet.availableBalance) {
+      return {
+        ok: false,
+        statusCode: 400,
+        code: 'INSUFFICIENT_BALANCE',
+        error:
+          wallet.reservedWithdrawalAmount > 0
+            ? `Amount ₹${cleanAmount} exceeds available balance ₹${wallet.availableBalance} (₹${wallet.reservedWithdrawalAmount} is reserved in pending withdrawal requests — select a pending request to reconcile it).`
+            : `Amount ₹${cleanAmount} exceeds partner's available balance of ₹${wallet.availableBalance}.`
+      };
+    }
+
+    const { data: insertedW, error: insErr } = await client
+      .from('growth_withdrawals')
+      .insert({
+        partner_id: partnerRow.id,
+        amount: cleanAmount,
+        upi_id: partnerRow.upi_id || (cleanMethod === 'Bank Transfer' ? 'Bank Transfer' : 'Manual UPI'),
+        status: 'Paid',
+        upi_reference: cleanUtr,
+        admin_note: formattedNote,
+        processed_by: actorEmail,
+        processed_at: resolvedPaymentDate
+      })
+      .select('*')
+      .single();
+
+    if (insErr) return { ok: false, statusCode: 500, error: insErr.message };
+    recordedWithdrawal = insertedW;
+
+    const { error: ledErr } = await client.from('growth_wallet_ledger').insert({
+      partner_id: partnerRow.id,
+      entry_type: 'WITHDRAWAL_PAID',
+      amount: -cleanAmount,
+      withdrawal_id: insertedW?.id || null,
+      idempotency_key: `external_payout:${cleanUtr.toLowerCase()}`,
+      note: `Direct payout ₹${cleanAmount} via ${cleanMethod} • Ref: ${cleanUtr}`,
+      created_by: actorEmail
+    });
+
+    if (ledErr) {
+      // Roll back the withdrawal row if ledger insert failed (e.g. duplicate idempotency_key)
+      if (insertedW?.id) {
+        await client.from('growth_withdrawals').delete().eq('id', insertedW.id);
+      }
+      return {
+        ok: false,
+        statusCode: 409,
+        code: 'DUPLICATE_TRANSACTION',
+        error: 'Duplicate payment transaction detected. Wallet was not modified.'
+      };
+    }
+  }
+
+  await logGrowthAudit(client, {
+    actorEmail,
+    action: 'EXTERNAL_PAYMENT_RECORDED',
+    targetType: 'withdrawal',
+    targetId: recordedWithdrawal?.id || partnerRow.id,
+    details: {
+      partnerId: partnerRow.id,
+      partnerEmail: partnerRow.email,
+      amount: cleanAmount,
+      paymentMethod: cleanMethod,
+      utr: cleanUtr,
+      paymentDate: resolvedPaymentDate,
+      proofUrl: cleanProof || null,
+      reconciledWithdrawalId: targetWithdrawal?.id || null,
+      adminNote: String(adminNote || '').trim() || null
+    }
+  });
+
+  // Recompute updated wallet
+  const [{ data: updatedLedger = [] }, { data: updatedWithdrawals = [] }] = await Promise.all([
+    client.from('growth_wallet_ledger').select('*').eq('partner_id', partnerRow.id),
+    client.from('growth_withdrawals').select('*').eq('partner_id', partnerRow.id)
+  ]);
+  const updatedWallet = computeWalletSummaryFromLedger(updatedLedger || [], updatedWithdrawals || []);
+
+  return {
+    ok: true,
+    statusCode: 200,
+    reconciled: Boolean(targetWithdrawal),
+    withdrawal: recordedWithdrawal,
+    wallet: updatedWallet,
+    message: targetWithdrawal
+      ? `Recorded ₹${cleanAmount} ${cleanMethod} payment (Ref: ${cleanUtr}) and reconciled pending withdrawal request.`
+      : `Recorded ₹${cleanAmount} ${cleanMethod} payment (Ref: ${cleanUtr}) and updated partner wallet.`
+  };
+}
+
+/**
+ * Updates a partner's designation (growth_associate | growth_partner | growth_manager)
+ * on the existing Auth account + growth_partners table while preserving all history.
+ */
+export async function updatePartnerDesignationAdmin(
+  { partnerAuthId, targetRole, actorEmail = 'admin' },
+  client = supabaseAdmin
+) {
+  const cleanRole = String(targetRole || '').trim().toLowerCase();
+  if (![WORKSPACE_ROLES.ASSOCIATE, WORKSPACE_ROLES.PARTNER, WORKSPACE_ROLES.MANAGER].includes(cleanRole)) {
+    return { ok: false, statusCode: 400, error: 'Invalid designation. Must be growth_associate, growth_partner, or growth_manager.' };
+  }
+  if (!partnerAuthId) {
+    return { ok: false, statusCode: 400, error: 'Missing partnerAuthId.' };
+  }
+
+  const { data: userRes, error: uErr } = await client.auth.admin.getUserById(partnerAuthId);
+  if (uErr || !userRes?.user) {
+    return { ok: false, statusCode: 404, error: 'Partner auth account not found.' };
+  }
+
+  const user = userRes.user;
+  const currentRole = String(user.app_metadata?.role || WORKSPACE_ROLES.PARTNER).toLowerCase();
+  const teamInviteCode =
+    cleanRole === WORKSPACE_ROLES.PARTNER
+      ? user.app_metadata?.team_invite_code || generateShortCode('TEAM')
+      : user.app_metadata?.team_invite_code || null;
+
+  const nowIso = new Date().toISOString();
+  const nextMeta = {
+    ...(user.app_metadata || {}),
+    role: cleanRole,
+    ...(teamInviteCode ? { team_invite_code: teamInviteCode } : {}),
+    ...(cleanRole !== WORKSPACE_ROLES.ASSOCIATE
+      ? { parent_partner_id: null, parent_partner_auth_id: null }
+      : {}),
+    role_updated_at: nowIso,
+    role_updated_by: actorEmail
+  };
+
+  const { error: updAuthErr } = await client.auth.admin.updateUserById(partnerAuthId, {
+    app_metadata: nextMeta
+  });
+  if (updAuthErr) {
+    return { ok: false, statusCode: 500, error: updAuthErr.message };
+  }
+
+  await syncPartnerTableRow(client, {
+    auth_id: partnerAuthId,
+    email: (user.email || '').trim().toLowerCase(),
+    full_name: user.user_metadata?.full_name || user.email,
+    role: cleanRole,
+    ...(teamInviteCode ? { team_invite_code: teamInviteCode } : {}),
+    ...(cleanRole !== WORKSPACE_ROLES.ASSOCIATE ? { parent_partner_id: null } : {}),
+    updated_at: nowIso
+  });
+
+  await logGrowthAudit(client, {
+    actorEmail,
+    action: 'DESIGNATION_UPDATED',
+    targetType: 'partner',
+    targetId: partnerAuthId,
+    details: { email: user.email, fromRole: currentRole, toRole: cleanRole }
+  });
+
+  return {
+    ok: true,
+    statusCode: 200,
+    role: cleanRole,
+    message: `Designation updated to ${cleanRole.replace('_', ' ')}.`
+  };
 }

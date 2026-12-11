@@ -28,7 +28,10 @@ import {
   getGrowthNetworkSettings,
   saveGrowthNetworkSettings,
   reviewCareerPromotion,
-  assignPartnerToManager
+  assignPartnerToManager,
+  loadAdminPartnerDetails,
+  recordExternalPartnerPayment,
+  updatePartnerDesignationAdmin
 } from './_lib/growthHubEngine.js';
 
 async function loadInternEvidence(regId, student) {
@@ -156,6 +159,17 @@ export default async function handler(req, res) {
         res.setHeader('Content-Type', 'application/json');
         res.setHeader('Cache-Control', 'no-store');
         return res.status(200).json({ success: true, partners });
+      }
+
+      // Mode: Individual Partner Full Details (Profile, Performance, Network, Earnings, Payment History, Audit)
+      if (queryMode === 'growth_partner_detail') {
+        const detail = await loadAdminPartnerDetails(req.query.partnerId);
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(detail.statusCode).json({
+          success: detail.ok,
+          ...detail
+        });
       }
 
       // Mode: Full Admin Growth Hub Overview (Partners, Associates, Referrals, Withdrawals, Claims, Campaigns)
@@ -651,6 +665,45 @@ export default async function handler(req, res) {
       });
       return res.status(result.statusCode).json({
         success: result.ok,
+        message: result.message,
+        error: result.error
+      });
+    }
+
+    if (rawBody.action === 'growth_hub_record_payment') {
+      res.setHeader('Content-Type', 'application/json');
+      const result = await recordExternalPartnerPayment({
+        partnerId: rawBody.partnerId,
+        amount: rawBody.amount,
+        paymentMethod: rawBody.paymentMethod,
+        utr: rawBody.utr,
+        paymentDate: rawBody.paymentDate,
+        proofUrl: rawBody.proofUrl,
+        adminNote: rawBody.adminNote,
+        withdrawalId: rawBody.withdrawalId || null,
+        actorEmail: user.email || 'admin'
+      });
+      return res.status(result.statusCode).json({
+        success: result.ok,
+        code: result.code,
+        reconciled: result.reconciled,
+        withdrawal: result.withdrawal,
+        wallet: result.wallet,
+        message: result.message,
+        error: result.error
+      });
+    }
+
+    if (rawBody.action === 'growth_hub_update_designation') {
+      res.setHeader('Content-Type', 'application/json');
+      const result = await updatePartnerDesignationAdmin({
+        partnerAuthId: rawBody.partnerAuthId,
+        targetRole: rawBody.targetRole,
+        actorEmail: user.email || 'admin'
+      });
+      return res.status(result.statusCode).json({
+        success: result.ok,
+        role: result.role,
         message: result.message,
         error: result.error
       });

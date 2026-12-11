@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   LayoutDashboard,
   Handshake,
@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import AdminGrowthPartners from '../components/AdminGrowthPartners';
+import AdminPartnerDetail from '../components/AdminPartnerDetail';
 import AdminSalesHub from '../components/AdminSalesHub';
 import { adminGetSalesReports, SALES_HUB_WORKER_URL } from '../utils/salesHubClient';
 
@@ -30,8 +31,10 @@ const formatINR = (val) => `₹${Number(val || 0).toLocaleString('en-IN')}`;
 
 const WorkspaceAdmin = () => {
   const navigate = useNavigate();
+  const { partnerId } = useParams();
   const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'growth' | 'sales' | 'settings'
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const effectiveTab = partnerId ? 'growth' : activeTab;
 
   const [authLoading, setAuthLoading] = useState(true);
   const [adminUser, setAdminUser] = useState(null);
@@ -227,7 +230,7 @@ const WorkspaceAdmin = () => {
     { id: 'settings', label: 'Settings', icon: Settings }
   ];
 
-  const activeTabLabel = navItems.find((item) => item.id === activeTab)?.label || 'Overview';
+  const activeTabLabel = navItems.find((item) => item.id === effectiveTab)?.label || 'Overview';
 
   const sidebarMarkup = (
     <div className="flex flex-col h-full bg-white border-r border-slate-200/90">
@@ -245,7 +248,7 @@ const WorkspaceAdmin = () => {
       <nav className="flex-1 p-3.5 space-y-1">
         {navItems.map((item) => {
           const Icon = item.icon;
-          const isActive = activeTab === item.id;
+          const isActive = effectiveTab === item.id;
           return (
             <button
               key={item.id}
@@ -253,6 +256,9 @@ const WorkspaceAdmin = () => {
               onClick={() => {
                 setActiveTab(item.id);
                 setMobileNavOpen(false);
+                if (partnerId) {
+                  navigate('/workspace/admin');
+                }
               }}
               className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-bold transition-colors cursor-pointer ${
                 isActive
@@ -326,7 +332,7 @@ const WorkspaceAdmin = () => {
 
         <main className="w-full max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
           {/* ================= 1. OVERVIEW TAB ================= */}
-          {activeTab === 'overview' && (
+          {effectiveTab === 'overview' && (
             <>
               <section className="bg-white rounded-2xl border border-slate-200/90 p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                 <div>
@@ -551,13 +557,24 @@ const WorkspaceAdmin = () => {
           )}
 
           {/* ================= 2. GROWTH HUB TAB ================= */}
-          {activeTab === 'growth' && <AdminGrowthPartners />}
+          {effectiveTab === 'growth' &&
+            (partnerId ? (
+              <AdminPartnerDetail
+                partnerId={partnerId}
+                onBack={() => navigate('/workspace/admin')}
+                onSelectPartner={(id) => navigate(`/workspace/admin/partner/${encodeURIComponent(id)}`)}
+              />
+            ) : (
+              <AdminGrowthPartners
+                onSelectPartner={(id) => navigate(`/workspace/admin/partner/${encodeURIComponent(id)}`)}
+              />
+            ))}
 
           {/* ================= 3. SALES HUB TAB ================= */}
-          {activeTab === 'sales' && <AdminSalesHub />}
+          {effectiveTab === 'sales' && <AdminSalesHub />}
 
           {/* ================= 4. SETTINGS TAB ================= */}
-          {activeTab === 'settings' && (
+          {effectiveTab === 'settings' && (
             <section className="max-w-3xl space-y-6">
               <div className="bg-white rounded-2xl border border-slate-200/90 p-6 space-y-4">
                 <div>

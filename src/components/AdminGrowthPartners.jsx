@@ -23,9 +23,12 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
+import AdminPartnerDetail from './AdminPartnerDetail';
+
 const formatINR = (val) => `₹${Number(val || 0).toLocaleString('en-IN')}`;
 
-const AdminGrowthPartners = () => {
+const AdminGrowthPartners = ({ onSelectPartner } = {}) => {
+  const [internalPartnerId, setInternalPartnerId] = useState(null);
   const [subTab, setSubTab] = useState('partners'); // 'partners' | 'promotions' | 'referrals' | 'withdrawals' | 'claims' | 'campaigns' | 'audit'
   const [overview, setOverview] = useState({
     migrationRequired: false,
@@ -259,6 +262,27 @@ const AdminGrowthPartners = () => {
     );
   });
 
+  const openPartnerDetail = (id) => {
+    if (typeof onSelectPartner === 'function') {
+      onSelectPartner(id);
+    } else {
+      setInternalPartnerId(id);
+    }
+  };
+
+  if (internalPartnerId) {
+    return (
+      <AdminPartnerDetail
+        partnerId={internalPartnerId}
+        onBack={() => {
+          setInternalPartnerId(null);
+          loadOverview();
+        }}
+        onSelectPartner={(id) => setInternalPartnerId(id)}
+      />
+    );
+  }
+
   return (
     <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
       {/* Header */}
@@ -421,7 +445,16 @@ const AdminGrowthPartners = () => {
                 return (
                   <div
                     key={partner.id}
-                    className="p-4 rounded-2xl border border-slate-200 hover:border-purple-200 bg-white flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => openPartnerDetail(partner.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        openPartnerDetail(partner.id);
+                      }
+                    }}
+                    className="p-4 rounded-2xl border border-slate-200 hover:border-purple-300 hover:shadow-sm bg-white flex flex-col lg:flex-row lg:items-center justify-between gap-4 cursor-pointer transition-all"
                   >
                     <div className="space-y-1.5 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
@@ -482,7 +515,17 @@ const AdminGrowthPartners = () => {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                    <div
+                      className="flex items-center gap-2 shrink-0 flex-wrap"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openPartnerDetail(partner.id)}
+                        className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200/70 text-xs font-bold cursor-pointer"
+                      >
+                        View Details
+                      </button>
                       {!isAssoc && !isMgr && isApproved && partner.dbId && approvedManagers.length > 0 && (
                         <select
                           value={partner.managerId || ''}

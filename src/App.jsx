@@ -95,6 +95,7 @@ function App() {
             <Route path="/workspace/login" element={<WorkspaceLogin />} />
             <Route path="/workspace/home" element={<WorkspaceHome />} />
             <Route path="/workspace/admin" element={<WorkspaceAdmin />} />
+            <Route path="/workspace/admin/partner/:partnerId" element={<WorkspaceAdmin />} />
           </Routes>
         </AnimatePresence>
       </main>

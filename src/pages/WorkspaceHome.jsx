@@ -1277,24 +1277,36 @@ const WorkspaceHome = () => {
 
                   {(dashboard?.withdrawals || []).length > 0 && (
                     <div className="space-y-2">
-                      <h3 className="text-xs font-bold text-slate-500">Recent Withdrawals</h3>
+                      <h3 className="text-xs font-bold text-slate-500">Payment &amp; Withdrawal History</h3>
                       <div className="space-y-2">
-                        {dashboard.withdrawals.slice(0, 5).map((w) => (
+                        {dashboard.withdrawals.slice(0, 10).map((w) => (
                           <div
                             key={w.id}
                             className="p-3 rounded-xl border border-slate-200/80 bg-slate-50/70 flex items-center justify-between gap-3 text-xs"
                           >
-                            <div>
+                            <div className="min-w-0">
                               <div className="font-bold text-slate-900">
-                                {formatINR(w.amount)} → {w.upi_id}
+                                {formatINR(w.amount)} • {w.paymentMethod || 'UPI'} ({w.upi_id})
                               </div>
-                              <div className="text-slate-500 mt-0.5">
-                                {new Date(w.created_at).toLocaleDateString('en-IN', { dateStyle: 'medium' })}
-                                {w.upi_reference ? ` • Ref: ${w.upi_reference}` : ''}
+                              <div className="text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                <span>
+                                  {new Date(w.paymentDate || w.created_at).toLocaleDateString('en-IN', { dateStyle: 'medium' })}
+                                </span>
+                                {w.upi_reference && <span className="font-mono">• Ref: {w.upi_reference}</span>}
+                                {w.proofUrl && (
+                                  <a
+                                    href={w.proofUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-purple-700 font-bold hover:underline inline-flex items-center gap-0.5"
+                                  >
+                                    Proof <ExternalLink className="w-3 h-3" />
+                                  </a>
+                                )}
                               </div>
                             </div>
                             <span
-                              className={`px-2.5 py-0.5 rounded-full font-bold ${
+                              className={`px-2.5 py-0.5 rounded-full font-bold shrink-0 ${
                                 w.status === 'Paid'
                                   ? 'bg-emerald-100 text-emerald-800'
                                   : w.status === 'Pending'
