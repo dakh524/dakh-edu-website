@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ChevronRight, Users, LogIn } from 'lucide-react';
+import { ChevronRight, Users, LogIn, ShieldCheck, Sparkles, Activity } from 'lucide-react';
 import PageTransition from '../components/PageTransition';
 import ScrollReveal from '../components/ScrollReveal';
 import MagneticButton from '../components/MagneticButton';
@@ -353,36 +353,85 @@ const Home = () => {
       </section>
 
       {/* 4.5. DAKH Workspace — Team Portal CTA Section */}
-      <section className="bg-gradient-to-r from-gray-950 via-indigo-950 to-gray-950 py-16 relative overflow-hidden border-t border-b border-white/5">
+      <section className="bg-gradient-to-b from-slate-950 via-[#140a24] to-slate-950 py-20 relative overflow-hidden border-t border-b border-white/10">
+        {/* Subtle Ambient Mesh */}
         <div className="absolute inset-0 pointer-events-none">
-          <div className="absolute top-0 right-1/4 w-96 h-96 bg-[var(--color-brand-primary)] rounded-full blur-[150px] opacity-25"></div>
-          <div className="absolute bottom-0 left-1/4 w-96 h-96 bg-purple-700 rounded-full blur-[150px] opacity-20"></div>
+          <div className="absolute -top-24 left-1/4 w-[28rem] h-[28rem] bg-[#620866] rounded-full blur-[160px] opacity-30"></div>
+          <div className="absolute -bottom-24 right-1/4 w-[24rem] h-[24rem] bg-orange-500 rounded-full blur-[160px] opacity-15"></div>
+          <div
+            className="absolute inset-0 opacity-[0.06]"
+            style={{
+              backgroundImage: 'radial-gradient(circle at 1px 1px, rgba(255,255,255,0.6) 1px, transparent 0)',
+              backgroundSize: '28px 28px'
+            }}
+          />
         </div>
+
         <div className="max-w-7xl mx-auto px-6 lg:px-8 relative z-10">
           <ScrollReveal>
-            <div className="bg-gradient-to-r from-slate-900/90 via-purple-950/60 to-slate-900/90 backdrop-blur-xl border border-purple-500/20 p-8 md:p-12 rounded-3xl shadow-2xl flex flex-col lg:flex-row items-center justify-between gap-8 hover:border-purple-400/40 transition-all duration-300">
-              <div className="text-center lg:text-left flex-1">
-                <div className="inline-flex items-center justify-center gap-2 bg-purple-600 text-white px-4 py-1.5 rounded-full text-xs font-extrabold tracking-widest uppercase mb-5 shadow-md shadow-purple-600/30">
-                  <Users className="w-3.5 h-3.5" />
-                  <span>DAKH Workspace</span>
+            <div className="relative rounded-[2rem] p-[1px] bg-gradient-to-r from-purple-500/40 via-fuchsia-400/30 to-orange-400/40 shadow-[0_25px_70px_-15px_rgba(98,8,102,0.5)]">
+              <div className="bg-slate-950/90 backdrop-blur-2xl rounded-[calc(2rem-1px)] p-8 md:p-12 flex flex-col lg:flex-row items-center justify-between gap-10">
+                {/* Left Content */}
+                <div className="text-center lg:text-left flex-1 space-y-5">
+                  <div className="inline-flex items-center gap-2.5 bg-white/5 border border-purple-400/30 text-purple-200 px-4 py-1.5 rounded-full text-xs font-extrabold tracking-widest uppercase shadow-inner">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                    <Users className="w-3.5 h-3.5 text-purple-300" />
+                    <span>DAKH Workspace</span>
+                  </div>
+
+                  <div>
+                    <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-tight text-white">
+                      Team{' '}
+                      <span className="bg-gradient-to-r from-purple-300 via-fuchsia-200 to-orange-300 bg-clip-text text-transparent">
+                        Portal
+                      </span>
+                    </h2>
+                    <p className="text-slate-300 text-base sm:text-lg mt-2.5 max-w-xl mx-auto lg:mx-0 font-medium leading-relaxed">
+                      Your unified gateway to the DAKH ecosystem — manage outreach, track team targets, and collaborate in real time.
+                    </p>
+                  </div>
+
+                  {/* Feature Pills */}
+                  <div className="flex flex-wrap items-center justify-center lg:justify-start gap-2.5 pt-1">
+                    <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs font-bold text-slate-200">
+                      <Activity className="w-3.5 h-3.5 text-emerald-400" /> Live Operations
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs font-bold text-slate-200">
+                      <ShieldCheck className="w-3.5 h-3.5 text-purple-400" /> Authorized Access
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs font-bold text-slate-200">
+                      <Sparkles className="w-3.5 h-3.5 text-orange-400" /> Real-Time Sync
+                    </span>
+                  </div>
                 </div>
-                <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black text-white mb-3 tracking-tight leading-tight">
-                  Team Portal
-                </h2>
-                <p className="text-gray-300 text-lg md:text-xl max-w-2xl mx-auto lg:mx-0 font-medium">
-                  Your gateway to the DAKH ecosystem.
-                </p>
-              </div>
-              <div className="flex w-full lg:w-auto justify-center lg:justify-end">
-                <a 
-                  href="https://cold-calling-p6i61xt3q-dakh524s-projects.vercel.app/login" 
-                  target="_blank" 
-                  rel="noopener noreferrer"
-                  className="group inline-flex items-center justify-center gap-2.5 bg-purple-600 hover:bg-purple-500 text-white px-8 py-4 rounded-xl font-bold transition-all duration-300 shadow-lg shadow-purple-600/30 hover:shadow-purple-500/50 hover:-translate-y-0.5"
-                >
-                  <LogIn className="w-5 h-5 group-hover:translate-x-0.5 transition-transform" />
-                  Access Portal
-                </a>
+
+                {/* Right Launch Card */}
+                <div className="w-full lg:w-auto shrink-0">
+                  <div className="bg-white/[0.04] border border-white/10 rounded-2xl p-6 sm:p-7 backdrop-blur-xl shadow-xl flex flex-col items-center lg:items-start gap-4 min-w-[270px]">
+                    <div className="flex items-center gap-3 w-full">
+                      <div className="w-11 h-11 rounded-xl bg-gradient-to-tr from-[#620866] to-orange-500 p-0.5 shadow-md shadow-purple-600/30 shrink-0">
+                        <div className="w-full h-full bg-slate-950 rounded-[10px] flex items-center justify-center">
+                          <Users className="w-5 h-5 text-purple-300" />
+                        </div>
+                      </div>
+                      <div className="text-left">
+                        <p className="text-xs font-extrabold uppercase tracking-wider text-purple-300">Workspace SSO</p>
+                        <p className="text-sm font-bold text-white">Authorized Team Members</p>
+                      </div>
+                    </div>
+
+                    <a 
+                      href="https://cold-calling-p6i61xt3q-dakh524s-projects.vercel.app/login" 
+                      target="_blank" 
+                      rel="noopener noreferrer"
+                      className="group w-full inline-flex items-center justify-center gap-2.5 bg-gradient-to-r from-[#7c3aed] via-purple-600 to-orange-500 hover:from-[#6d28d9] hover:to-orange-600 text-white px-7 py-3.5 rounded-xl font-extrabold text-sm transition-all duration-300 shadow-lg shadow-purple-600/30 hover:shadow-purple-500/50 hover:-translate-y-0.5"
+                    >
+                      <LogIn className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+                      Access Portal
+                      <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                    </a>
+                  </div>
+                </div>
               </div>
             </div>
           </ScrollReveal>
