@@ -1368,12 +1368,15 @@ const WorkspaceHome = () => {
                   {/* Posters */}
                   <div className="lg:col-span-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-4">
                     {[
+                      { title: 'Business Growth Associate (BGA) Poster', src: '/bga-earn-while-you-learn.jpg', file: 'DAKH_BGA_Earn_While_You_Learn_Poster.jpg' },
                       { title: 'Special Offer Internship Poster', src: '/special-offer-announcement.jpg', file: 'DAKH_Internship_Offer_Poster.jpg' },
                       { title: 'Internship Program Overview', src: '/internship-offer.png', file: 'DAKH_Internship_Overview.png' }
                     ].map((poster) => (
                       <div key={poster.src} className="rounded-xl border border-slate-200 overflow-hidden bg-slate-50">
-                        <img src={poster.src} alt={poster.title} className="w-full h-36 object-cover" />
-                        <div className="p-3 flex items-center justify-between gap-2">
+                        <a href={poster.src} target="_blank" rel="noopener noreferrer" className="block bg-white">
+                          <img src={poster.src} alt={poster.title} className="w-full h-44 object-contain p-1.5" />
+                        </a>
+                        <div className="p-3 flex items-center justify-between gap-2 border-t border-slate-200/70">
                           <span className="text-xs font-bold text-slate-800 truncate">{poster.title}</span>
                           <a
                             href={poster.src}
