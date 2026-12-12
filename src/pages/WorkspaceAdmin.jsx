@@ -25,6 +25,7 @@ import { supabase } from '../lib/supabase';
 import AdminGrowthPartners from '../components/AdminGrowthPartners';
 import AdminPartnerDetail from '../components/AdminPartnerDetail';
 import AdminSalesHub from '../components/AdminSalesHub';
+import TeamEarningDiagram from '../components/TeamEarningDiagram';
 import { adminGetSalesReports, SALES_HUB_WORKER_URL } from '../utils/salesHubClient';
 
 const formatINR = (val) => `₹${Number(val || 0).toLocaleString('en-IN')}`;
@@ -575,7 +576,7 @@ const WorkspaceAdmin = () => {
 
           {/* ================= 4. SETTINGS TAB ================= */}
           {effectiveTab === 'settings' && (
-            <section className="max-w-3xl space-y-6">
+            <section className="max-w-5xl space-y-6">
               <div className="bg-white rounded-2xl border border-slate-200/90 p-6 space-y-4">
                 <div>
                   <h1 className="text-xl font-extrabold text-slate-950">Workspace Admin Settings</h1>
@@ -690,6 +691,9 @@ const WorkspaceAdmin = () => {
                   {savingSettings ? 'Saving...' : 'Save Workspace Settings'}
                 </button>
               </form>
+
+              {/* Visual Representation of Team Earning Idea */}
+              <TeamEarningDiagram />
             </section>
           )}
         </main>

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import TeamEarningDiagram from './TeamEarningDiagram';
 import {
   Globe,
   ChevronDown,
@@ -255,6 +256,9 @@ const WorkspacePartnerHandbook = ({
             <p className="text-[11px] text-slate-600 mt-0.5">Missing referral claims within 24 hours</p>
           </div>
         </div>
+
+        {/* Visual Representation of Team Earning Idea */}
+        <TeamEarningDiagram />
 
         {/* Career Progression Timeline */}
         <div className="space-y-2.5">
