@@ -368,6 +368,12 @@ const WorkspaceSalesHub = ({ profile }) => {
                 <tbody className="divide-y divide-slate-100">
                   {leads.map((lead) => {
                     const isBlocked = Number(lead.do_not_call) === 1 || lead.status === 'Opted Out';
+                    const isPermVerified =
+                      lead.permission_verified !== undefined
+                        ? Boolean(lead.permission_verified)
+                        : ['verified', 'granted', 'business_listing'].includes(
+                            String(lead.consent_status || lead.contact_permission || '').toLowerCase()
+                          );
                     return (
                       <tr key={lead.id} className="hover:bg-slate-50/70">
                         <td className="py-3 pr-4">
@@ -387,9 +393,16 @@ const WorkspaceSalesHub = ({ profile }) => {
                           <span className="line-clamp-2">{lead.suggested_approach || 'Standard intro & discovery'}</span>
                         </td>
                         <td className="py-3 pr-4">
-                          <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${statusBadgeClass(lead.status, isBlocked)}`}>
-                            {lead.status}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${statusBadgeClass(lead.status, isBlocked)}`}>
+                              {lead.status}
+                            </span>
+                            {!isBlocked && !isPermVerified && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                                Permission Unverified
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="py-3 text-right">
                           <button
@@ -682,11 +695,30 @@ const WorkspaceSalesHub = ({ profile }) => {
                     </div>
                   )}
 
-                  {/* Call Logging Form OR Opted-Out Lock */}
+                  {/* Call Logging Form OR Opted-Out Lock OR Unverified Permission Lock */}
                   {leadDetail.lead.optedOut ? (
                     <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2">
                       <Ban className="w-4 h-4 shrink-0" />
                       <span>This business has opted out / do-not-call is active. Calls and follow-ups are permanently blocked.</span>
+                    </div>
+                  ) : leadDetail.lead.permissionVerified === false ? (
+                    <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-3">
+                      <div className="font-semibold flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 text-amber-700" />
+                        <span>
+                          {leadDetail.lead.contactBlockReason ||
+                            'Calling is blocked until contact permission is verified by Admin.'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleOptOut}
+                        disabled={submitting}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-xs font-bold cursor-pointer"
+                      >
+                        <Ban className="w-3.5 h-3.5" />
+                        Record Opt-Out (DNC)
+                      </button>
                     </div>
                   ) : (
                     <form onSubmit={handleLogCall} className="p-4 rounded-xl border border-slate-200 space-y-3.5">

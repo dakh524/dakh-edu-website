@@ -25,6 +25,9 @@ const DEFAULT_ALLOWED_ORIGINS = [
 
 const CALLER_ROLES = new Set(['growth_partner', 'growth_associate', 'growth_manager']);
 
+const PENDING_WORKLOAD_STATUSES = new Set(['New', 'Called', 'Interested', 'Follow-Up', 'No Answer']);
+const VERIFIED_PERMISSION_VALUES = new Set(['verified', 'granted', 'business_listing']);
+
 const VALID_CALL_STATUSES = new Set([
   'New',
   'Called',
@@ -86,13 +89,16 @@ function jsonResponse(payload, status, request, env) {
 
 function formatLead(row) {
   if (!row) return null;
+  const perm = String(row.contact_permission || 'unverified').toLowerCase();
+  const isOptedOut = Number(row.do_not_call) === 1 || perm === 'opted_out' || perm === 'denied' || row.status === 'Opted Out';
   return {
     ...row,
     business_type: row.category || '',
     location: row.city || '',
     website: row.website_url || '',
     suggested_approach: row.approach_strategy || '',
-    consent_status: row.contact_permission || 'unverified'
+    consent_status: row.contact_permission || 'unverified',
+    permission_verified: VERIFIED_PERMISSION_VALUES.has(perm) && !isOptedOut
   };
 }
 
@@ -259,7 +265,378 @@ function callerOwnsLead(lead, user) {
   return false;
 }
 
-async function getContactRestriction(db, lead) {
+function isLeadOptedOutOrDenied(lead) {
+  if (!lead) return true;
+  const perm = String(lead.contact_permission || '').toLowerCase();
+  return Number(lead.do_not_call) === 1 || lead.status === 'Opted Out' || perm === 'opted_out' || perm === 'denied';
+}
+
+/**
+ * Pure workload-balanced lead distributor.
+ * Prioritizes eligible, approved, sales-enabled callers with the lowest pending workload
+ * and optionally enforces a daily assignment limit per caller.
+ */
+export function planWorkloadBalancedAssignment({ leads = [], callers = [], dailyLimit = null }) {
+  const cap = Number(dailyLimit) > 0 ? Math.floor(Number(dailyLimit)) : null;
+
+  let skippedOptedOut = 0;
+  const eligibleLeads = [];
+  for (const l of leads || []) {
+    const isUnassigned = !String(l?.assigned_to_auth_id || '').trim() && !String(l?.assigned_to_email || '').trim();
+    if (!isUnassigned) continue;
+    if (isLeadOptedOutOrDenied(l)) {
+      skippedOptedOut += 1;
+      continue;
+    }
+    eligibleLeads.push(l);
+  }
+  eligibleLeads.sort((a, b) => Number(a.id || 0) - Number(b.id || 0));
+
+  const pool = (callers || [])
+    .filter((c) => {
+      if (!c) return false;
+      if (c.salesEnabled === false) return false;
+      if (c.status && c.status !== 'Approved') return false;
+      return Boolean(c.authId || c.id || c.email);
+    })
+    .map((c) => ({
+      authId: String(c.authId || c.id || '').trim() || null,
+      email: normalizeEmail(c.email || ''),
+      fullName: String(c.fullName || c.full_name || c.email || '').trim(),
+      role: String(c.role || 'growth_partner').trim(),
+      initialPendingWorkload: Number(c.pendingWorkload || 0),
+      pendingWorkload: Number(c.pendingWorkload || 0),
+      initialAssignedToday: Number(c.assignedToday || 0),
+      assignedToday: Number(c.assignedToday || 0),
+      newlyAssigned: 0
+    }));
+
+  const assignments = [];
+  let skippedDueToLimit = 0;
+
+  if (pool.length === 0) {
+    return {
+      assignments: [],
+      perCallerSummary: [],
+      totalEligible: eligibleLeads.length,
+      totalPlanned: 0,
+      skippedDueToLimit: 0,
+      skippedOptedOut
+    };
+  }
+
+  for (const lead of eligibleLeads) {
+    const candidates = cap ? pool.filter((c) => c.assignedToday < cap) : pool;
+    if (candidates.length === 0) {
+      skippedDueToLimit += 1;
+      continue;
+    }
+
+    candidates.sort(
+      (a, b) =>
+        a.pendingWorkload - b.pendingWorkload ||
+        a.assignedToday - b.assignedToday ||
+        a.email.localeCompare(b.email)
+    );
+
+    const chosen = candidates[0];
+    assignments.push({
+      leadId: lead.id,
+      businessName: lead.business_name,
+      assigneeAuthId: chosen.authId,
+      assigneeEmail: chosen.email,
+      assigneeName: chosen.fullName
+    });
+    chosen.pendingWorkload += 1;
+    chosen.assignedToday += 1;
+    chosen.newlyAssigned += 1;
+  }
+
+  return {
+    assignments,
+    perCallerSummary: pool.map((c) => ({
+      authId: c.authId,
+      email: c.email,
+      fullName: c.fullName,
+      role: c.role,
+      initialPendingWorkload: c.initialPendingWorkload,
+      projectedPendingWorkload: c.pendingWorkload,
+      initialAssignedToday: c.initialAssignedToday,
+      projectedAssignedToday: c.assignedToday,
+      newlyAssigned: c.newlyAssigned
+    })),
+    totalEligible: eligibleLeads.length,
+    totalPlanned: assignments.length,
+    skippedDueToLimit,
+    skippedOptedOut
+  };
+}
+
+async function loadSalesHubSettings(db) {
+  const fallback = { autoAssignEnabled: false, dailyAssignmentLimit: null, requireVerifiedPermission: true };
+  try {
+    const row = await db.prepare('SELECT * FROM sales_hub_settings WHERE id = 1 LIMIT 1').first();
+    if (!row) return fallback;
+    return {
+      autoAssignEnabled: Number(row.auto_assign_enabled) === 1,
+      dailyAssignmentLimit: row.daily_assignment_limit !== null && row.daily_assignment_limit !== undefined ? Number(row.daily_assignment_limit) : null,
+      requireVerifiedPermission: row.require_verified_permission === undefined ? true : Number(row.require_verified_permission) === 1,
+      updatedBy: row.updated_by || null,
+      updatedAt: row.updated_at || null
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+async function loadCallerPreferencesAndWorkloads(db, approvedCallers = []) {
+  let callerPrefRows = [];
+  let assignedLeadRows = [];
+  let todayAssignRows = [];
+  const todayStartIso = new Date().toISOString().slice(0, 10) + 'T00:00:00.000Z';
+
+  try {
+    const [prefRes, leadRes, assignRes] = await Promise.all([
+      db.prepare('SELECT * FROM sales_callers').all(),
+      db
+        .prepare(
+          `SELECT id, status, do_not_call, assigned_to_auth_id, assigned_to_email, assigned_to_name
+           FROM business_leads
+           WHERE (assigned_to_auth_id IS NOT NULL AND assigned_to_auth_id <> '')
+              OR (assigned_to_email IS NOT NULL AND assigned_to_email <> '')`
+        )
+        .all(),
+      db
+        .prepare(`SELECT lead_id, assigned_to, assigned_at FROM lead_assignments WHERE assigned_at >= ?`)
+        .bind(todayStartIso)
+        .all()
+    ]);
+    callerPrefRows = prefRes?.results || [];
+    assignedLeadRows = leadRes?.results || [];
+    todayAssignRows = assignRes?.results || [];
+  } catch {
+    // Non-fatal fallback if optional tables have not been migrated yet
+  }
+
+  const prefByAuth = new Map();
+  const prefByEmail = new Map();
+  for (const r of callerPrefRows) {
+    if (r.auth_id) prefByAuth.set(String(r.auth_id), r);
+    if (r.email) prefByEmail.set(normalizeEmail(r.email), r);
+  }
+
+  const pendingByKey = new Map();
+  const totalByKey = new Map();
+  for (const l of assignedLeadRows) {
+    const authKey = String(l.assigned_to_auth_id || '').trim();
+    const emailKey = normalizeEmail(l.assigned_to_email || '');
+    const isPending = Number(l.do_not_call || 0) === 0 && PENDING_WORKLOAD_STATUSES.has(String(l.status || 'New'));
+    for (const k of [authKey, emailKey].filter(Boolean)) {
+      totalByKey.set(k, (totalByKey.get(k) || 0) + 1);
+      if (isPending) pendingByKey.set(k, (pendingByKey.get(k) || 0) + 1);
+    }
+  }
+
+  const todayByKey = new Map();
+  for (const a of todayAssignRows) {
+    const k = normalizeEmail(a.assigned_to || '');
+    if (k) todayByKey.set(k, (todayByKey.get(k) || 0) + 1);
+  }
+
+  const combinedMap = new Map();
+  for (const c of approvedCallers || []) {
+    const authId = String(c.authId || c.id || '').trim() || null;
+    const email = normalizeEmail(c.email || '');
+    const key = authId || email;
+    if (!key) continue;
+    const pref = (authId && prefByAuth.get(authId)) || (email && prefByEmail.get(email)) || null;
+    const salesEnabled = pref ? Number(pref.sales_enabled) === 1 : true;
+    const pendingWorkload = Math.max(
+      authId ? pendingByKey.get(authId) || 0 : 0,
+      email ? pendingByKey.get(email) || 0 : 0
+    );
+    const totalAssigned = Math.max(
+      authId ? totalByKey.get(authId) || 0 : 0,
+      email ? totalByKey.get(email) || 0 : 0
+    );
+    const assignedToday = Math.max(
+      authId ? todayByKey.get(authId.toLowerCase()) || 0 : 0,
+      email ? todayByKey.get(email) || 0 : 0
+    );
+    combinedMap.set(key, {
+      authId,
+      email,
+      fullName: String(c.fullName || c.full_name || pref?.full_name || email).trim(),
+      role: String(c.role || pref?.role || 'growth_partner').trim(),
+      status: c.status || 'Approved',
+      salesEnabled,
+      pendingWorkload,
+      totalAssigned,
+      assignedToday
+    });
+  }
+
+  // Also include saved sales_callers if caller list wasn't passed (e.g., GET /admin/auto-assign/settings)
+  if ((approvedCallers || []).length === 0) {
+    for (const pref of callerPrefRows) {
+      const authId = String(pref.auth_id || '').trim() || null;
+      const email = normalizeEmail(pref.email || '');
+      const key = authId || email;
+      if (!key || combinedMap.has(key)) continue;
+      combinedMap.set(key, {
+        authId,
+        email,
+        fullName: pref.full_name || email,
+        role: pref.role || 'growth_partner',
+        status: 'Approved',
+        salesEnabled: Number(pref.sales_enabled) === 1,
+        pendingWorkload: Math.max(
+          authId ? pendingByKey.get(authId) || 0 : 0,
+          email ? pendingByKey.get(email) || 0 : 0
+        ),
+        totalAssigned: Math.max(
+          authId ? totalByKey.get(authId) || 0 : 0,
+          email ? totalByKey.get(email) || 0 : 0
+        ),
+        assignedToday: email ? todayByKey.get(email) || 0 : 0
+      });
+    }
+  }
+
+  const callersWithWorkload = Array.from(combinedMap.values());
+  return { callersWithWorkload, callerPrefRows };
+}
+
+async function acquireAutoAssignLock(db, actorEmail) {
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const expiresIso = new Date(now + 30_000).toISOString();
+  try {
+    await db
+      .prepare(`DELETE FROM sales_assignment_locks WHERE lock_key = 'auto_assign' AND expires_at <= ?`)
+      .bind(nowIso)
+      .run();
+    const res = await db
+      .prepare(
+        `INSERT OR IGNORE INTO sales_assignment_locks (lock_key, locked_by, expires_at) VALUES ('auto_assign', ?, ?)`
+      )
+      .bind(actorEmail || 'admin', expiresIso)
+      .run();
+    return Number(res?.meta?.changes || 0) > 0;
+  } catch {
+    return true;
+  }
+}
+
+async function releaseAutoAssignLock(db) {
+  try {
+    await db.prepare(`DELETE FROM sales_assignment_locks WHERE lock_key = 'auto_assign'`).run();
+  } catch {
+    // Non-fatal
+  }
+}
+
+async function executeAutoAssignment(db, { approvedCallers = [], leadIds = null, dailyLimitOverride = undefined, actorUser }) {
+  const acquired = await acquireAutoAssignLock(db, actorUser?.email);
+  if (!acquired) {
+    return {
+      ok: false,
+      status: 409,
+      code: 'CONCURRENT_ASSIGNMENT',
+      error: 'Another automatic assignment run is currently in progress. Please try again in a few seconds.'
+    };
+  }
+
+  try {
+    const [settings, { callersWithWorkload }, { results: unassignedRaw = [] }] = await Promise.all([
+      loadSalesHubSettings(db),
+      loadCallerPreferencesAndWorkloads(db, approvedCallers),
+      db
+        .prepare(
+          `SELECT * FROM business_leads
+           WHERE (assigned_to_auth_id IS NULL OR assigned_to_auth_id = '')
+             AND (assigned_to_email IS NULL OR assigned_to_email = '')
+           ORDER BY id ASC
+           LIMIT 500`
+        )
+        .all()
+    ]);
+
+    const leadIdFilter = Array.isArray(leadIds) && leadIds.length > 0 ? new Set(leadIds.map(Number)) : null;
+    const candidateLeads = leadIdFilter
+      ? unassignedRaw.filter((l) => leadIdFilter.has(Number(l.id)))
+      : unassignedRaw;
+
+    const effectiveDailyLimit =
+      dailyLimitOverride !== undefined ? dailyLimitOverride : settings.dailyAssignmentLimit;
+
+    const plan = planWorkloadBalancedAssignment({
+      leads: candidateLeads,
+      callers: callersWithWorkload,
+      dailyLimit: effectiveDailyLimit
+    });
+
+    const nowIso = new Date().toISOString();
+    let actuallyAssigned = 0;
+    let skippedConflicts = 0;
+
+    for (const item of plan.assignments) {
+      const updRes = await db
+        .prepare(
+          `UPDATE business_leads
+           SET assigned_to_auth_id = ?, assigned_to_email = ?, assigned_to_name = ?, updated_at = ?
+           WHERE id = ?
+             AND (assigned_to_auth_id IS NULL OR assigned_to_auth_id = '')
+             AND (assigned_to_email IS NULL OR assigned_to_email = '')
+             AND COALESCE(do_not_call, 0) = 0
+             AND lower(COALESCE(contact_permission, '')) NOT IN ('opted_out', 'denied')`
+        )
+        .bind(item.assigneeAuthId || null, item.assigneeEmail || null, item.assigneeName || null, nowIso, item.leadId)
+        .run();
+
+      if (Number(updRes?.meta?.changes || 0) > 0) {
+        await db
+          .prepare(
+            `INSERT INTO lead_assignments (lead_id, assigned_to, assigned_by, status, assigned_at)
+             VALUES (?, ?, ?, 'active', ?)`
+          )
+          .bind(item.leadId, item.assigneeEmail || item.assigneeAuthId, `auto:${actorUser?.email || 'system'}`, nowIso)
+          .run();
+        actuallyAssigned += 1;
+      } else {
+        skippedConflicts += 1;
+      }
+    }
+
+    await writeAuditLog(db, {
+      actorAuthId: actorUser?.id || null,
+      actorEmail: actorUser?.email || 'system',
+      action: 'LEADS_AUTO_ASSIGNED',
+      targetType: 'lead_assignment',
+      details: {
+        assignedCount: actuallyAssigned,
+        skippedConflicts,
+        skippedDueToLimit: plan.skippedDueToLimit,
+        skippedOptedOut: plan.skippedOptedOut,
+        dailyLimit: effectiveDailyLimit
+      }
+    });
+
+    return {
+      ok: true,
+      status: 200,
+      assignedCount: actuallyAssigned,
+      skippedConflicts,
+      skippedDueToLimit: plan.skippedDueToLimit,
+      skippedOptedOut: plan.skippedOptedOut,
+      perCallerSummary: plan.perCallerSummary
+    };
+  } finally {
+    await releaseAutoAssignLock(db);
+  }
+}
+
+async function getContactRestriction(db, lead, { requireVerified = true } = {}) {
   if (!lead) return { blocked: false };
   const perm = String(lead.contact_permission || '').toLowerCase();
   if (Number(lead.do_not_call) === 1 || perm === 'opted_out') {
@@ -290,6 +667,14 @@ async function getContactRestriction(db, lead) {
       blocked: true,
       code: 'CONTACT_OPTED_OUT',
       reason: pref.reason || 'Contact is restricted in contact_preferences.'
+    };
+  }
+
+  if (requireVerified && !VERIFIED_PERMISSION_VALUES.has(perm)) {
+    return {
+      blocked: true,
+      code: 'CONTACT_PERMISSION_UNVERIFIED',
+      reason: 'Calling is blocked until contact permission is verified for this lead.'
     };
   }
 
@@ -391,7 +776,7 @@ export async function handleSalesHubRequest(request, env, fetchImpl = fetch) {
 
     const filteredLeads =
       statusFilter && VALID_CALL_STATUSES.has(statusFilter)
-        ? allAssigned.filter((l) => String(l.status || '').toLowerCase() === statusFilter.toLowerCase())
+        ? allAssigned.filter((l) => String(l.status || 'New').toLowerCase() === statusFilter.toLowerCase())
         : allAssigned;
 
     const statusBreakdown = {};
@@ -479,12 +864,25 @@ export async function handleSalesHubRequest(request, env, fetchImpl = fetch) {
       const [{ results: callLogs = [] }, { results: followUps = [] }, restriction] = await Promise.all([
         db.prepare('SELECT * FROM call_logs WHERE lead_id = ? ORDER BY id DESC LIMIT 50').bind(leadId).all(),
         db.prepare('SELECT * FROM follow_ups WHERE lead_id = ? ORDER BY scheduled_at ASC LIMIT 20').bind(leadId).all(),
-        getContactRestriction(db, lead)
+        getContactRestriction(db, lead, { requireVerified: true })
       ]);
+      const perm = String(lead.contact_permission || '').toLowerCase();
+      const isOptedOut =
+        Number(lead.do_not_call) === 1 ||
+        perm === 'opted_out' ||
+        perm === 'denied' ||
+        restriction.code === 'CONTACT_OPTED_OUT' ||
+        restriction.code === 'CONTACT_PERMISSION_DENIED';
+      const permissionVerified = VERIFIED_PERMISSION_VALUES.has(perm) && !restriction.blocked;
       return jsonResponse(
         {
           success: true,
-          lead: { ...formatLead(lead), optedOut: restriction.blocked },
+          lead: {
+            ...formatLead(lead),
+            optedOut: isOptedOut,
+            permissionVerified,
+            contactBlockReason: restriction.blocked ? restriction.reason : null
+          },
           callLogs: callLogs.map(formatCallLog),
           followUps: followUps.map(formatFollowUp)
         },
@@ -543,9 +941,9 @@ export async function handleSalesHubRequest(request, env, fetchImpl = fetch) {
       return jsonResponse({ success: true, message: 'Lead marked Opted Out and recorded in contact_preferences.' }, 200, request, env);
     }
 
-    // Enforce opt-out & contact permission before logging calls or scheduling follow-ups
+    // Enforce opt-out & contact permission verification before logging calls or scheduling follow-ups
     if ((subAction === 'call-log' || subAction === 'followup') && request.method === 'POST') {
-      const restriction = await getContactRestriction(db, lead);
+      const restriction = await getContactRestriction(db, lead, { requireVerified: true });
       if (restriction.blocked) {
         return jsonResponse(
           { success: false, code: restriction.code, error: `Contact blocked: ${restriction.reason}` },
@@ -725,6 +1123,7 @@ export async function handleSalesHubRequest(request, env, fetchImpl = fetch) {
       let duplicateCount = 0;
       let suppressedCount = 0;
       let failedCount = 0;
+      const importedLeadIds = [];
       const seenPhonesInBatch = new Set();
 
       for (const raw of items) {
@@ -760,19 +1159,26 @@ export async function handleSalesHubRequest(request, env, fetchImpl = fetch) {
           }
         }
 
-        const restriction = await getContactRestriction(db, {
-          phone,
-          phone_normalized: phoneNorm,
-          email,
-          do_not_call: 0,
-          contact_permission: 'granted'
-        });
+        const restriction = await getContactRestriction(
+          db,
+          {
+            phone,
+            phone_normalized: phoneNorm,
+            email,
+            do_not_call: 0,
+            contact_permission: 'granted'
+          },
+          { requireVerified: false }
+        );
 
-        const contactPerm = restriction.blocked ? 'opted_out' : String(raw.consentStatus || 'granted').trim();
+        const defaultPerm = body.markPermissionVerified ? 'verified' : 'unverified';
+        const contactPerm = restriction.blocked
+          ? 'opted_out'
+          : String(raw.consentStatus || defaultPerm).trim().toLowerCase();
         const doNotCall = restriction.blocked ? 1 : 0;
         const status = restriction.blocked ? 'Opted Out' : 'New';
 
-        await db
+        const insRes = await db
           .prepare(
             `INSERT INTO business_leads (
                business_name, category, city, address, phone, phone_normalized,
@@ -806,7 +1212,11 @@ export async function handleSalesHubRequest(request, env, fetchImpl = fetch) {
           .run();
 
         importedCount += 1;
-        if (restriction.blocked) suppressedCount += 1;
+        if (restriction.blocked) {
+          suppressedCount += 1;
+        } else if (!raw.assignedToAuthId && !raw.assignedToEmail && insRes?.meta?.last_row_id) {
+          importedLeadIds.push(Number(insRes.meta.last_row_id));
+        }
       }
 
       if (batchId) {
@@ -827,15 +1237,25 @@ export async function handleSalesHubRequest(request, env, fetchImpl = fetch) {
         details: { fileName, importedCount, duplicateCount, suppressedCount, failedCount }
       });
 
+      let autoAssignResult = null;
+      const settings = await loadSalesHubSettings(db);
+      if (settings.autoAssignEnabled && Array.isArray(body.callers) && body.callers.length > 0 && importedLeadIds.length > 0) {
+        autoAssignResult = await executeAutoAssignment(db, {
+          approvedCallers: body.callers,
+          leadIds: importedLeadIds,
+          actorUser: user
+        });
+      }
+
       return jsonResponse(
-        { success: true, batchId, importedCount, duplicateCount, suppressedCount, failedCount },
+        { success: true, batchId, importedCount, duplicateCount, suppressedCount, failedCount, autoAssignResult },
         200,
         request,
         env
       );
     }
 
-    // POST /admin/leads/assign
+    // POST /admin/leads/assign (Manual assignment & reassignment — preserves call_logs & follow_ups)
     if (path === '/admin/leads/assign' && request.method === 'POST') {
       const body = await request.json().catch(() => ({}));
       const leadIds = Array.isArray(body.leadIds) ? body.leadIds.map((x) => Number(x)).filter(Number.isFinite) : [];
@@ -849,8 +1269,28 @@ export async function handleSalesHubRequest(request, env, fetchImpl = fetch) {
 
       const nowIso = new Date().toISOString();
       let assignedCount = 0;
+      let reassignedCount = 0;
+      let skippedOptedOut = 0;
 
       for (const lid of leadIds) {
+        const existingLead = await db.prepare('SELECT * FROM business_leads WHERE id = ? LIMIT 1').bind(lid).first();
+        if (!existingLead) continue;
+        if (isLeadOptedOutOrDenied(existingLead)) {
+          skippedOptedOut += 1;
+          continue;
+        }
+
+        const wasAssigned = Boolean(
+          String(existingLead.assigned_to_auth_id || '').trim() || String(existingLead.assigned_to_email || '').trim()
+        );
+        if (wasAssigned) {
+          await db
+            .prepare(`UPDATE lead_assignments SET status = 'reassigned' WHERE lead_id = ? AND status = 'active'`)
+            .bind(lid)
+            .run();
+          reassignedCount += 1;
+        }
+
         await db
           .prepare(
             `UPDATE business_leads
@@ -874,12 +1314,228 @@ export async function handleSalesHubRequest(request, env, fetchImpl = fetch) {
       await writeAuditLog(db, {
         actorAuthId: user.id,
         actorEmail: user.email,
-        action: 'LEADS_ASSIGNED',
+        action: reassignedCount > 0 ? 'LEADS_REASSIGNED' : 'LEADS_ASSIGNED',
         targetType: 'lead_assignment',
-        details: { assignedCount, assigneeAuthId, assigneeEmail, assigneeName }
+        details: { assignedCount, reassignedCount, skippedOptedOut, assigneeAuthId, assigneeEmail, assigneeName }
       });
 
-      return jsonResponse({ success: true, assignedCount }, 200, request, env);
+      return jsonResponse({ success: true, assignedCount, reassignedCount, skippedOptedOut }, 200, request, env);
+    }
+
+    // POST /admin/leads/verify-permission
+    if (path === '/admin/leads/verify-permission' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const leadIds = Array.isArray(body.leadIds) ? body.leadIds.map((x) => Number(x)).filter(Number.isFinite) : [];
+      const permStatus = String(body.permissionStatus || 'verified').trim().toLowerCase();
+      if (leadIds.length === 0 || !['verified', 'unverified'].includes(permStatus)) {
+        return jsonResponse({ success: false, error: 'Provide leadIds and permissionStatus (verified | unverified).' }, 400, request, env);
+      }
+
+      const nowIso = new Date().toISOString();
+      let updatedCount = 0;
+      let skippedOptedOut = 0;
+
+      for (const lid of leadIds) {
+        const existingLead = await db.prepare('SELECT * FROM business_leads WHERE id = ? LIMIT 1').bind(lid).first();
+        if (!existingLead) continue;
+        if (Number(existingLead.do_not_call) === 1 || String(existingLead.contact_permission || '').toLowerCase() === 'opted_out') {
+          skippedOptedOut += 1;
+          continue;
+        }
+
+        await db
+          .prepare(`UPDATE business_leads SET contact_permission = ?, updated_at = ? WHERE id = ?`)
+          .bind(permStatus, nowIso, lid)
+          .run();
+
+        await db
+          .prepare(
+            `INSERT INTO contact_preferences (
+               lead_id, permission_status, permission_source, updated_by, updated_at,
+               phone_normalized, email_normalized, reason
+             ) VALUES (?, ?, 'admin_verification', ?, ?, ?, ?, ?)`
+          )
+          .bind(
+            lid,
+            permStatus,
+            user.email,
+            nowIso,
+            normalizePhone(existingLead.phone || existingLead.phone_normalized) || null,
+            normalizeEmail(existingLead.email) || null,
+            `Admin marked contact permission as ${permStatus}`
+          )
+          .run();
+        updatedCount += 1;
+      }
+
+      await writeAuditLog(db, {
+        actorAuthId: user.id,
+        actorEmail: user.email,
+        action: 'CONTACT_PERMISSION_UPDATED',
+        targetType: 'business_lead',
+        details: { updatedCount, skippedOptedOut, permissionStatus: permStatus }
+      });
+
+      return jsonResponse({ success: true, updatedCount, skippedOptedOut, permissionStatus: permStatus }, 200, request, env);
+    }
+
+    // GET /admin/auto-assign/settings
+    if (path === '/admin/auto-assign/settings' && request.method === 'GET') {
+      const [settings, { callersWithWorkload, callerPrefRows }] = await Promise.all([
+        loadSalesHubSettings(db),
+        loadCallerPreferencesAndWorkloads(db, [])
+      ]);
+      return jsonResponse(
+        {
+          success: true,
+          settings,
+          callerPreferences: callerPrefRows,
+          workloads: callersWithWorkload
+        },
+        200,
+        request,
+        env
+      );
+    }
+
+    // POST /admin/auto-assign/settings
+    if (path === '/admin/auto-assign/settings' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const current = await loadSalesHubSettings(db);
+      const nowIso = new Date().toISOString();
+
+      const nextAutoAssign =
+        body.autoAssignEnabled !== undefined ? Boolean(body.autoAssignEnabled) : current.autoAssignEnabled;
+      const nextDailyLimit =
+        body.dailyAssignmentLimit !== undefined
+          ? Number(body.dailyAssignmentLimit) > 0
+            ? Math.floor(Number(body.dailyAssignmentLimit))
+            : null
+          : current.dailyAssignmentLimit;
+      const nextRequireVerified =
+        body.requireVerifiedPermission !== undefined
+          ? Boolean(body.requireVerifiedPermission)
+          : current.requireVerifiedPermission;
+
+      await db
+        .prepare(
+          `INSERT INTO sales_hub_settings (id, auto_assign_enabled, daily_assignment_limit, require_verified_permission, updated_by, updated_at)
+           VALUES (1, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             auto_assign_enabled = excluded.auto_assign_enabled,
+             daily_assignment_limit = excluded.daily_assignment_limit,
+             require_verified_permission = excluded.require_verified_permission,
+             updated_by = excluded.updated_by,
+             updated_at = excluded.updated_at`
+        )
+        .bind(nextAutoAssign ? 1 : 0, nextDailyLimit, nextRequireVerified ? 1 : 0, user.email, nowIso)
+        .run();
+
+      if (body.callerToggle && (body.callerToggle.authId || body.callerToggle.email)) {
+        const ct = body.callerToggle;
+        const cAuthId = String(ct.authId || ct.email).trim();
+        const cEmail = normalizeEmail(ct.email || '');
+        const cName = String(ct.fullName || cEmail).trim();
+        const cRole = String(ct.role || 'growth_partner').trim();
+        const cEnabled = ct.salesEnabled !== false ? 1 : 0;
+
+        await db
+          .prepare(
+            `INSERT INTO sales_callers (auth_id, email, full_name, role, sales_enabled, updated_by, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(auth_id) DO UPDATE SET
+               email = excluded.email,
+               full_name = excluded.full_name,
+               role = excluded.role,
+               sales_enabled = excluded.sales_enabled,
+               updated_by = excluded.updated_by,
+               updated_at = excluded.updated_at`
+          )
+          .bind(cAuthId, cEmail, cName, cRole, cEnabled, user.email, nowIso)
+          .run();
+      }
+
+      await writeAuditLog(db, {
+        actorAuthId: user.id,
+        actorEmail: user.email,
+        action: 'AUTO_ASSIGN_SETTINGS_UPDATED',
+        targetType: 'sales_hub_settings',
+        details: {
+          autoAssignEnabled: nextAutoAssign,
+          dailyAssignmentLimit: nextDailyLimit,
+          callerToggle: body.callerToggle || null
+        }
+      });
+
+      const updated = await loadSalesHubSettings(db);
+      return jsonResponse({ success: true, settings: updated }, 200, request, env);
+    }
+
+    // POST /admin/auto-assign/preview
+    if (path === '/admin/auto-assign/preview' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const callers = Array.isArray(body.callers) ? body.callers : [];
+      const leadIds = Array.isArray(body.leadIds) ? body.leadIds.map(Number).filter(Number.isFinite) : null;
+
+      const [settings, { callersWithWorkload }, { results: unassignedRaw = [] }] = await Promise.all([
+        loadSalesHubSettings(db),
+        loadCallerPreferencesAndWorkloads(db, callers),
+        db
+          .prepare(
+            `SELECT * FROM business_leads
+             WHERE (assigned_to_auth_id IS NULL OR assigned_to_auth_id = '')
+               AND (assigned_to_email IS NULL OR assigned_to_email = '')
+             ORDER BY id ASC
+             LIMIT 500`
+          )
+          .all()
+      ]);
+
+      const leadIdSet = leadIds && leadIds.length > 0 ? new Set(leadIds) : null;
+      const targetLeads = leadIdSet ? unassignedRaw.filter((l) => leadIdSet.has(Number(l.id))) : unassignedRaw;
+      const effectiveLimit =
+        body.dailyLimitOverride !== undefined ? body.dailyLimitOverride : settings.dailyAssignmentLimit;
+
+      const preview = planWorkloadBalancedAssignment({
+        leads: targetLeads,
+        callers: callersWithWorkload,
+        dailyLimit: effectiveLimit
+      });
+
+      return jsonResponse({ success: true, settings, preview }, 200, request, env);
+    }
+
+    // POST /admin/auto-assign/run
+    if (path === '/admin/auto-assign/run' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const callers = Array.isArray(body.callers) ? body.callers : [];
+      const leadIds = Array.isArray(body.leadIds) ? body.leadIds.map(Number).filter(Number.isFinite) : null;
+
+      if (callers.length === 0) {
+        return jsonResponse(
+          { success: false, error: 'Provide approved active callers to run automatic assignment.' },
+          400,
+          request,
+          env
+        );
+      }
+
+      const result = await executeAutoAssignment(db, {
+        approvedCallers: callers,
+        leadIds,
+        dailyLimitOverride: body.dailyLimitOverride,
+        actorUser: user
+      });
+
+      return jsonResponse(
+        {
+          success: result.ok,
+          ...result
+        },
+        result.status || 200,
+        request,
+        env
+      );
     }
 
     // GET /admin/reports

@@ -54,12 +54,27 @@ export const optOutLead = (leadId, reason = 'Lead requested opt-out') =>
 
 // Admin-Only APIs
 export const adminListAllLeads = () => salesHubFetch('/admin/leads');
-export const adminImportLeads = (leads, fileName = 'leads_import.csv') =>
-  salesHubFetch('/admin/leads/import', { method: 'POST', body: { leads, fileName } });
+export const adminImportLeads = (leads, fileName = 'leads_import.csv', options = {}) =>
+  salesHubFetch('/admin/leads/import', {
+    method: 'POST',
+    body: { leads, fileName, ...options }
+  });
 export const adminAssignLeads = ({ leadIds, assigneeAuthId, assigneeEmail, assigneeName }) =>
   salesHubFetch('/admin/leads/assign', {
     method: 'POST',
     body: { leadIds, assigneeAuthId, assigneeEmail, assigneeName }
   });
+export const adminVerifyLeadPermission = (leadIds, permissionStatus = 'verified') =>
+  salesHubFetch('/admin/leads/verify-permission', {
+    method: 'POST',
+    body: { leadIds, permissionStatus }
+  });
+export const adminGetAutoAssignSettings = () => salesHubFetch('/admin/auto-assign/settings');
+export const adminSaveAutoAssignSettings = (payload) =>
+  salesHubFetch('/admin/auto-assign/settings', { method: 'POST', body: payload });
+export const adminPreviewAutoAssign = (payload) =>
+  salesHubFetch('/admin/auto-assign/preview', { method: 'POST', body: payload });
+export const adminRunAutoAssign = (payload) =>
+  salesHubFetch('/admin/auto-assign/run', { method: 'POST', body: payload });
 export const adminGetSalesReports = () => salesHubFetch('/admin/reports');
 export const adminGetAuditLogs = () => salesHubFetch('/admin/audit-logs');
