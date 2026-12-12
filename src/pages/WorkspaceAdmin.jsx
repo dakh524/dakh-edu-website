@@ -26,6 +26,7 @@ import AdminGrowthPartners from '../components/AdminGrowthPartners';
 import AdminPartnerDetail from '../components/AdminPartnerDetail';
 import AdminSalesHub from '../components/AdminSalesHub';
 import TeamEarningDiagram from '../components/TeamEarningDiagram';
+import OrgHierarchyDiagram from '../components/OrgHierarchyDiagram';
 import { adminGetSalesReports, SALES_HUB_WORKER_URL } from '../utils/salesHubClient';
 
 const formatINR = (val) => `₹${Number(val || 0).toLocaleString('en-IN')}`;
@@ -691,6 +692,9 @@ const WorkspaceAdmin = () => {
                   {savingSettings ? 'Saving...' : 'Save Workspace Settings'}
                 </button>
               </form>
+
+              {/* DAKH Organization & Growth Hierarchy */}
+              <OrgHierarchyDiagram />
 
               {/* Visual Representation of Team Earning Idea */}
               <TeamEarningDiagram />
