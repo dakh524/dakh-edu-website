@@ -328,21 +328,17 @@ const WorkspaceHome = () => {
 
   const whatsappPromoMessages = [
     {
+      title: 'Growth Associate Recruitment Pitch',
+      body: `Earn While You Learn with DAKH Edu Solutions!\n\nJoin our Business Growth Associate (BGA) programme and develop your communication, marketing, sales and leadership skills while earning through verified referrals and business opportunities.\n- Free registration\n- Remote opportunities across India\n- Flexible working hours\n- Performance-based earnings and weekly payouts\n- Achievement certificates and milestone rewards\n- Career growth and promotion opportunities\n- ₹2–4 LPA career opportunity upon meeting eligibility criteria and successful selection\n\nStart your professional journey with DAKH Edu Solutions today!\n\nRegister Now: ${isPartner && teamInviteLink ? teamInviteLink : 'https://www.dakhedusolutions.in/workspace'}${isPartner && teamInviteCode ? `\nTeam Invite Code: ${teamInviteCode}` : ''}`
+    },
+    {
       title: 'Student Internship Pitch',
       body: `Build real projects with DAKH Edu Solutions Online Internship (₹399 only) — includes hands-on tasks, mentor review, and a verified completion certificate.\n\nApply here: ${referralLink}\nReferral Code: ${referralCode}`
     },
     {
       title: 'College Group Short Post',
       body: `Looking for a verified internship for college credits? Join DAKH Edu Solutions (Web Dev, AI/ML, Python, Cloud & more) for just ₹399.\n\nRegister: ${referralLink}\nUse Code: ${referralCode}`
-    },
-    ...(isPartner && teamInviteLink
-      ? [
-          {
-            title: 'Invite a Growth Associate',
-            body: `Join my DAKH Growth Associate team and earn ₹70 on every verified ₹399 internship referral.\n\nRegister with my team link: ${teamInviteLink}\nTeam Invite Code: ${teamInviteCode}`
-          }
-        ]
-      : [])
+    }
   ];
 
   const activeLeaderboard = buildDailyRotatingLeaderboard(
