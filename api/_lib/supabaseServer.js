@@ -16,9 +16,27 @@ if (!supabaseSecret) {
 export const hasServiceRoleKey = Boolean(supabaseSecret);
 
 // Administrative server-side Supabase client (strictly server-side, never bundled into client Vite code)
+// IMPORTANT: Never call `supabaseAdmin.auth.signInWithPassword()` on this singleton —
+// GoTrue stores the signed-in user JWT in memory and overrides service_role on subsequent DB queries!
 export const supabaseAdmin = createClient(supabaseUrl || 'https://placeholder.supabase.co', effectiveKey || 'missing-key', {
   auth: {
     autoRefreshToken: false,
-    persistSession: false
+    persistSession: false,
+    detectSessionInUrl: false
   }
 });
+
+/**
+ * Returns a fresh, disposable Supabase client strictly for user password sign-in
+ * so `supabaseAdmin` always remains pure service_role across warm serverless invocations.
+ */
+export function createSupabaseAuthClient() {
+  const authKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || effectiveKey || 'missing-key';
+  return createClient(supabaseUrl || 'https://placeholder.supabase.co', authKey, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+      detectSessionInUrl: false
+    }
+  });
+}
