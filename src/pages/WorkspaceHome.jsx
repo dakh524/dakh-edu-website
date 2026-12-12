@@ -32,6 +32,7 @@ import {
   buildTodaysOverallReferralSeries
 } from '../utils/leaderboardShowcase';
 import WorkspaceSalesHub from '../components/WorkspaceSalesHub';
+import WorkspacePartnerHandbook from '../components/WorkspacePartnerHandbook';
 
 const SUPPORT_WHATSAPP = '918778317180';
 const SUPPORT_DISPLAY = '+91 8778317180';
@@ -1667,36 +1668,15 @@ const WorkspaceHome = () => {
             </section>
           )}
 
-          {/* ================= HELP & SUPPORT ================= */}
+          {/* ================= HELP & SUPPORT (PARTNER HANDBOOK) ================= */}
           {navSection === 'support' && (
-            <section className="max-w-2xl bg-white rounded-2xl border border-slate-200/90 p-6 sm:p-8 space-y-5">
-              <div>
-                <h1 className="text-2xl font-extrabold text-slate-950">Help &amp; Support</h1>
-                <p className="text-sm text-slate-600 mt-1">
-                  Need help with referral tracking, weekly UPI payouts, or Growth Associate approvals? Reach the DAKH Partner Support desk directly.
-                </p>
-              </div>
-
-              <div className="p-5 rounded-xl bg-slate-50 border border-slate-200 space-y-3 text-sm">
-                <div className="font-bold text-slate-900">Commission &amp; Payout Policy</div>
-                <ul className="list-disc pl-5 space-y-1.5 text-slate-600 text-xs sm:text-sm">
-                  <li>Direct referral on verified ₹399 internship: ₹100 to Growth Partner.</li>
-                  <li>Team referral on verified ₹399 internship: ₹70 to Growth Associate + ₹30 to Growth Partner.</li>
-                  <li>Minimum withdrawal is ₹100, settled weekly via manual UPI transfer after Admin verification.</li>
-                  <li>Missing referral claims must be submitted within 24 hours of student registration.</li>
-                </ul>
-              </div>
-
-              <a
-                href={`https://wa.me/${SUPPORT_WHATSAPP}?text=${encodeURIComponent(`Hi DAKH Partner Support, my Partner ID is ${referralCode} (${profile.fullName}). I need assistance with:`)}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold"
-              >
-                Chat with Partner Support ({SUPPORT_DISPLAY})
-                <ExternalLink className="w-4 h-4" />
-              </a>
-            </section>
+            <WorkspacePartnerHandbook
+              profile={profile}
+              referralCode={referralCode}
+              promotionSettings={dashboard?.promotion?.settings || null}
+              supportWhatsapp={SUPPORT_WHATSAPP}
+              supportDisplay={SUPPORT_DISPLAY}
+            />
           )}
         </main>
       </div>
