@@ -1,4 +1,3 @@
-import React from 'react';
 import { motion } from 'framer-motion';
 
 const PrivacyPolicy = () => {
@@ -13,6 +12,7 @@ const PrivacyPolicy = () => {
         <div className="text-gray-500 font-medium mb-8">
           <p><strong>DAKH Edu Solutions | Learn. Build. Earn.</strong></p>
           <p>Website: <a href="https://www.dakhedusolutions.in/" className="text-purple-600 hover:underline">https://www.dakhedusolutions.in/</a></p>
+          <p><strong>Last Updated:</strong> December 12, 2026</p>
         </div>
 
         <div className="bg-purple-50 p-6 rounded-xl border border-purple-200 mb-12 shadow-sm">
@@ -39,7 +39,7 @@ const PrivacyPolicy = () => {
               This Privacy Policy covers www.dakhedusolutions.in, our client-facing software/development services, our student community programs, and any mobile/web applications we build and operate — for ourselves or on behalf of our clients (together, the "Services"). By using our Services, you agree to the practices described here. If you do not agree, please do not use the Services.
             </p>
             <p className="text-gray-600 leading-relaxed mt-4 font-semibold">
-              As explicitly stated above, this Privacy Policy also specifically covers the Sairam Hub application (com.sairamhub.myapp), connecting its developer DHIVAKAR to DAKH Edu Solutions.
+              As explicitly stated above, this Privacy Policy also specifically covers the Sairam Hub application (com.sairamhub.myapp) and the DAKH Intern application (in.dakhedusolutions.intern), both developed and published by DHIVAKAR in association with DAKH Edu Solutions.
             </p>
           </section>
 
@@ -82,6 +82,116 @@ const PrivacyPolicy = () => {
             <p className="text-gray-600 leading-relaxed">
               The Sairam Hub application requests only the permissions necessary for its functionality, specifically basic Internet access to load external educational links and resources. The application does not request sensitive permissions such as location, contacts, camera, or microphone access.
             </p>
+          </section>
+
+          <div className="my-10 border-t border-gray-200"></div>
+
+          <section id="dakh-intern-privacy">
+            <h2 className="text-2xl font-bold text-gray-900 mb-4">7. DAKH Intern — App-Specific Privacy Notice</h2>
+            <div className="bg-purple-50 p-6 rounded-xl border border-purple-200 mb-6 shadow-sm">
+              <ul className="space-y-2 text-gray-800 text-base sm:text-lg mb-4">
+                <li><strong>App Name:</strong> DAKH Intern</li>
+                <li><strong>Android Package ID:</strong> in.dakhedusolutions.intern</li>
+                <li><strong>Developer:</strong> DHIVAKAR</li>
+                <li><strong>Organization:</strong> DAKH Edu Solutions</li>
+                <li><strong>Official Website:</strong> <a href="https://www.dakhedusolutions.in/" className="text-purple-600 hover:underline">https://www.dakhedusolutions.in/</a></li>
+              </ul>
+              <p className="text-gray-800 font-medium leading-relaxed">
+                This notice applies specifically to the <strong>DAKH Intern</strong> mobile application (<code>in.dakhedusolutions.intern</code>), developed and published by DHIVAKAR for DAKH Edu Solutions, which provides registered interns with authenticated access to their internship dashboard, learning modules, capstone projects, study guides, and certificate verification.
+              </p>
+            </div>
+
+            <div className="space-y-6 text-gray-600 leading-relaxed">
+              <div>
+                <h3 className="text-xl font-semibold text-gray-800 mb-2">7.1 Information Collected &amp; Displayed</h3>
+                <p className="mb-2">
+                  DAKH Intern only accesses and displays data necessary to deliver the enrolled internship program:
+                </p>
+                <ul className="list-disc pl-6 space-y-1.5">
+                  <li><strong>Account &amp; Profile Details:</strong> Full name, registered email address, phone number, college/institution, department, year of study, Intern ID (e.g., <code>DES/INT/...</code> or <code>DAKH/INTERN/...</code>), internship domain, plan/mode, start date, and end date (collected during official DAKH internship registration).</li>
+                  <li><strong>Capstone Project Choice:</strong> Your selected capstone project title saved to your intern profile in Supabase (<code>students.selected_project</code>).</li>
+                  <li><strong>No Sensitive Device Data:</strong> DAKH Intern does not collect precise GPS location, contacts, SMS, call logs, camera/microphone recordings, or third-party advertising IDs.</li>
+                </ul>
+              </div>
+
+              <div>
+                <h3 className="text-xl font-semibold text-gray-800 mb-2">7.2 Authentication &amp; Access Controls</h3>
+                <p>
+                  Interns sign in using their assigned Intern ID or registered email address and password. Authentication is verified server-side via DAKH Edu Solutions&apos; backend API hosted on <strong>Vercel</strong> (<code>/api/submit-payment-utr</code>) and issues a secure <strong>Supabase Authentication</strong> JWT session. Passwords are managed through Supabase Auth and are not stored in plaintext in client storage. Access is automatically restricted for suspended accounts and expires automatically after the internship end date.
+                </p>
+              </div>
+
+              <div>
+                <h3 className="text-xl font-semibold text-gray-800 mb-2">7.3 Learning Progress &amp; Local Storage</h3>
+                <p>
+                  Weekly curriculum modules, tasks, and quizzes are fetched from Supabase (<code>lms_modules</code>) and built-in domain curricula. Module completion status (<code>progress_&lt;studentId&gt;</code>) and session UI notices are stored locally on your device using browser/WebView local storage. Clearing app storage or uninstalling the app removes locally cached progress.
+                </p>
+              </div>
+
+              <div>
+                <h3 className="text-xl font-semibold text-gray-800 mb-2">7.4 Project &amp; Report Submissions</h3>
+                <p>
+                  Final internship projects and consolidated task reports are submitted through the official <strong>Google Forms</strong> submission link provided inside the dashboard (along with any Google Drive viewer links the intern chooses to submit). Submission responses are collected and processed by Google Forms under Google&apos;s Privacy Policy rather than stored inside the app&apos;s local storage.
+                </p>
+              </div>
+
+              <div>
+                <h3 className="text-xl font-semibold text-gray-800 mb-2">7.5 Offer Letters &amp; Certificate Records</h3>
+                <p>
+                  Authenticated interns can access their official Offer Letter PDFs through our secured backend endpoint (<code>/api/download-offer-letter</code>), which verifies authenticated ownership before serving the document. Official Completion Certificates (<em>Internship Completion – Project Verified</em>) and Training Participation Certificates (<em>Internship Participation – Training Verified</em>) are verified through <code>/api/verify-certificate</code> using signed QR tokens or Intern/Certificate IDs.
+                </p>
+              </div>
+
+              <div>
+                <h3 className="text-xl font-semibold text-gray-800 mb-2">7.6 Infrastructure &amp; Third-Party Integrations</h3>
+                <ul className="list-disc pl-6 space-y-1.5">
+                  <li><strong>Supabase:</strong> Authentication (JWT), PostgreSQL database (<code>students</code>, <code>registrations</code>, <code>lms_modules</code>), and Row Level Security (RLS) policies.</li>
+                  <li><strong>Vercel:</strong> Serverless API hosting for authentication, offer letter download, and certificate verification endpoints on <code>www.dakhedusolutions.in</code>.</li>
+                  <li><strong>YouTube:</strong> Embedded instructional video lessons streamed directly from YouTube inside learning modules.</li>
+                  <li><strong>Google Forms &amp; Google Drive:</strong> Final project/report submission forms and downloadable study guides.</li>
+                  <li><strong>External Learning &amp; Support Links:</strong> Links to official developer documentation and direct phone/email/WhatsApp support channels.</li>
+                </ul>
+                <p className="mt-2">
+                  DAKH Intern does not sell personal information and does not share intern data with third-party advertising networks.
+                </p>
+              </div>
+
+              <div>
+                <h3 className="text-xl font-semibold text-gray-800 mb-2">7.7 Local Notifications</h3>
+                <p>
+                  Where reminder notifications (such as module unlock, task, or internship schedule reminders) are enabled in the Android app, they operate as <strong>local on-device notifications</strong>. On Android 13 and above, notification permission is optional and requested only with user consent; notification schedules remain on-device and are not shared with third-party ad networks.
+                </p>
+              </div>
+
+              <div>
+                <h3 className="text-xl font-semibold text-gray-800 mb-2">7.8 Data Security</h3>
+                <p>
+                  All network traffic between DAKH Intern, Vercel APIs, and Supabase is encrypted in transit over HTTPS/TLS. Database access is governed by Supabase Row Level Security (RLS) so authenticated interns can access only their own records. Administrative service-role credentials are strictly server-side and are never embedded in the app.
+                </p>
+              </div>
+
+              <div>
+                <h3 className="text-xl font-semibold text-gray-800 mb-2">7.9 Data Retention &amp; Account Deletion</h3>
+                <p className="mb-2">
+                  Active intern login accounts are retained for the duration of the internship. After internship completion and official certificate issuance, DAKH Edu Solutions safely removes eligible Supabase Authentication login accounts (provided the user holds no other active internship or platform role) while retaining non-authentication internship, payment, and certificate verification records so employers and academic institutions can continue verifying issued credentials.
+                </p>
+                <p>
+                  To request account deletion, access, or correction of your DAKH Intern data at any time, email{' '}
+                  <a href="mailto:info@dakhedusolutions.in" className="text-purple-600 hover:underline font-medium">info@dakhedusolutions.in</a>{' '}
+                  or contact <strong>+91 877 831 7180</strong> with your registered email address and Intern ID. Verified requests are processed promptly, subject to retention of mandatory financial and issued certificate verification records.
+                </p>
+              </div>
+
+              <div>
+                <h3 className="text-xl font-semibold text-gray-800 mb-2">7.10 DAKH Intern Privacy Contact</h3>
+                <div className="bg-gray-50 rounded-xl p-4 border border-gray-200 text-sm space-y-1">
+                  <p><strong>Developer:</strong> DHIVAKAR (DAKH Edu Solutions)</p>
+                  <p><strong>Email:</strong> <a href="mailto:info@dakhedusolutions.in" className="text-purple-600 hover:underline">info@dakhedusolutions.in</a> / <a href="mailto:dakhedusolution@gmail.com" className="text-purple-600 hover:underline">dakhedusolution@gmail.com</a></p>
+                  <p><strong>Phone / WhatsApp:</strong> <a href="tel:+918778317180" className="text-purple-600 hover:underline">+91 877 831 7180</a></p>
+                  <p><strong>Location:</strong> Chennai, Tamil Nadu, India</p>
+                </div>
+              </div>
+            </div>
           </section>
 
           <div className="my-10 border-t border-gray-200"></div>
