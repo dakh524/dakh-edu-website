@@ -6,6 +6,7 @@ import {
   generateShortCode,
   listGrowthPartners
 } from './growthPartnerAuth.js';
+import { getOrAutoIssueAchievementCertificate } from './growthAchievementService.js';
 
 export const DEFAULT_COMMISSION_RULES = Object.freeze({
   programFee: 399,
@@ -1036,6 +1037,24 @@ export async function loadGrowthHubDashboard(verifiedPartner, client = supabaseA
 
   const creditedBoardRows = (allCreditedForBoard || []).filter((a) => a.status === 'Credited');
 
+  let achievement = null;
+  try {
+    achievement = await getOrAutoIssueAchievementCertificate(dbRow, successfulReferrals, client);
+  } catch (achErr) {
+    console.warn('[loadGrowthHubDashboard] Achievement lookup warning:', achErr?.message);
+    achievement = {
+      verifiedReferrals: successfulReferrals,
+      threshold: 10,
+      clampedCount: Math.min(successfulReferrals, 10),
+      completionPercent: Math.min(100, Math.floor((Math.min(successfulReferrals, 10) / 10) * 100)),
+      remainingReferrals: Math.max(0, 10 - successfulReferrals),
+      eligible: false,
+      roleAllowed: true,
+      certificate: null,
+      migrationRequired: true
+    };
+  }
+
   return {
     migrationRequired: false,
     profile: {
@@ -1054,6 +1073,7 @@ export async function loadGrowthHubDashboard(verifiedPartner, client = supabaseA
       directSuccessfulReferrals,
       teamSuccessfulReferrals
     },
+    achievement,
     currentPartner,
     associates,
     referrals,

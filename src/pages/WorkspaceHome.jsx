@@ -33,6 +33,7 @@ import {
 } from '../utils/leaderboardShowcase';
 import WorkspaceSalesHub from '../components/WorkspaceSalesHub';
 import WorkspacePartnerHandbook from '../components/WorkspacePartnerHandbook';
+import GrowthAchievementsSection from '../components/GrowthAchievementsSection';
 
 const SUPPORT_WHATSAPP = '918778317180';
 const SUPPORT_DISPLAY = '+91 8778317180';
@@ -808,6 +809,16 @@ const WorkspaceHome = () => {
                   <div className="text-[11px] text-slate-500 mt-1">Completed UPI payouts</div>
                 </div>
               </section>
+
+              {/* 2B. Your Achievements (Certificate of Achievement + Milestone Roadmap) */}
+              {(isAssociate || isPartner) && (
+                <GrowthAchievementsSection
+                  profile={profile}
+                  achievement={dashboard?.achievement}
+                  verifiedReferralsFallback={metrics.successfulReferrals || 0}
+                  onRetry={fetchDashboard}
+                />
+              )}
 
               {/* 3. Active Campaigns */}
               <section className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">

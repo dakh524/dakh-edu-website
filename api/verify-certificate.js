@@ -12,6 +12,8 @@ import {
 import { generateCertificatePdf } from './_lib/certificatePdfGenerator.js';
 import { formatKolkataDate } from './_lib/pdfGenerator.js';
 import { checkRateLimit, getClientIp } from './_lib/securityUtils.js';
+import { lookupAchievementCertificateById } from './_lib/growthAchievementService.js';
+import { formatAchievementIssueDate } from './_lib/achievementCertificateGenerator.js';
 
 /**
  * POST /api/verify-certificate
@@ -340,6 +342,43 @@ export default async function handler(req, res) {
   }
 
   try {
+    // 0. Check DAKH Growth Network Certificate of Achievement records (e.g. DES/GROWTH/2026/000001)
+    if (lookupMode === 'manual' && /^DES\/GROWTH\//i.test(rawId)) {
+      const achCert = await lookupAchievementCertificateById(rawId);
+      if (!achCert) {
+        return res.status(404).json({
+          verified: false,
+          code: 'NOT_FOUND',
+          message: 'No Certificate of Achievement was found for this Certificate ID.'
+        });
+      }
+      if (achCert.status !== 'Issued') {
+        return res.status(403).json({
+          verified: false,
+          code: 'CERTIFICATE_REVOKED',
+          message: 'This Certificate of Achievement has been revoked and is no longer valid.'
+        });
+      }
+      return res.status(200).json({
+        verified: true,
+        lookupMode: 'achievement_id',
+        superseded: false,
+        supersededNotice: null,
+        certificate: {
+          certificateId: achCert.certificate_id,
+          internId: null,
+          certificateType: 'growth_achievement',
+          certificationType: 'Certificate of Achievement — DAKH Growth Network',
+          achievementTitle: 'Certificate of Achievement',
+          recipientName: achCert.recipient_name,
+          studentName: achCert.recipient_name,
+          organization: 'DAKH EDU SOLUTIONS',
+          issueDate: formatAchievementIssueDate(achCert.issue_date),
+          status: 'Verified & Active'
+        }
+      });
+    }
+
     // 1. Read-only lookup in registrations table
     let registration = null;
 

@@ -17,6 +17,13 @@ import {
   submitMissingReferralClaim,
   requestCareerPromotion
 } from './_lib/growthHubEngine.js';
+import {
+  countVerifiedPaidReferralsForMember,
+  getOrAutoIssueAchievementCertificate,
+  markAchievementCelebrationSeen,
+  ACHIEVEMENT_THRESHOLD
+} from './_lib/growthAchievementService.js';
+import { generateAchievementCertificatePdf } from './_lib/achievementCertificateGenerator.js';
 
 function buildInternNumberCandidates(rawId) {
   const clean = String(rawId || '').trim();
@@ -442,6 +449,76 @@ async function handleGrowthHubAction(req, res, action) {
       });
     }
 
+    if (action === 'growth_hub_achievement_celebration_seen') {
+      if (!dbRow?.id) {
+        return res.status(404).json({ success: false, error: 'Partner profile not found.' });
+      }
+      const seenResult = await markAchievementCelebrationSeen(dbRow.id);
+      return res.status(200).json({ success: true, ...seenResult });
+    }
+
+    if (action === 'growth_hub_achievement_download') {
+      if (!dbRow?.id) {
+        return res.status(404).json({ success: false, error: 'Partner profile not found.' });
+      }
+
+      // Prevent cross-member downloads even if a client passes another memberId
+      if (req.body?.memberId && String(req.body.memberId).trim() !== String(dbRow.id)) {
+        return res.status(403).json({
+          success: false,
+          code: 'FORBIDDEN_MEMBER_ACCESS',
+          error: 'Forbidden: You can only download your own Certificate of Achievement.'
+        });
+      }
+
+      const verifiedCount = await countVerifiedPaidReferralsForMember(dbRow);
+      const achievement = await getOrAutoIssueAchievementCertificate(dbRow, verifiedCount);
+
+      if (achievement.migrationRequired) {
+        return res.status(503).json({
+          success: false,
+          code: 'MIGRATION_REQUIRED',
+          error: 'Achievement certificate system is awaiting one-time database setup.'
+        });
+      }
+
+      if (!achievement.roleAllowed || !achievement.eligible || !achievement.certificate) {
+        return res.status(403).json({
+          success: false,
+          code: 'NOT_ELIGIBLE',
+          verifiedReferrals: achievement.verifiedReferrals,
+          requiredReferrals: ACHIEVEMENT_THRESHOLD,
+          error: `At least ${ACHIEVEMENT_THRESHOLD} verified paid referrals are required to unlock your Certificate of Achievement (current: ${achievement.verifiedReferrals}/${ACHIEVEMENT_THRESHOLD}).`
+        });
+      }
+
+      if (achievement.certificate.status !== 'Issued') {
+        return res.status(403).json({
+          success: false,
+          code: 'CERTIFICATE_REVOKED',
+          error: 'This certificate is currently not active.'
+        });
+      }
+
+      const { pdfBytes } = await generateAchievementCertificatePdf({
+        recipientName: achievement.certificate.recipientName,
+        certificateId: achievement.certificate.certificateId,
+        issueDate: achievement.certificate.issueDateIso || achievement.certificate.issueDate
+      });
+
+      const disposition = req.body?.disposition === 'inline' ? 'inline' : 'attachment';
+      const safeFileId = achievement.certificate.certificateId.replace(/[^A-Za-z0-9_-]/g, '_');
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader(
+        'Content-Disposition',
+        `${disposition}; filename="DAKH_Achievement_${safeFileId}.pdf"`
+      );
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('X-Certificate-Id', achievement.certificate.certificateId);
+      return res.status(200).send(Buffer.from(pdfBytes));
+    }
+
     if (action === 'growth_hub_profile_update') {
       const cleanName = String(req.body?.fullName || partner.fullName || '').trim();
       const cleanCollege = String(req.body?.college || partner.college || '').trim();
@@ -514,7 +591,9 @@ export default async function handler(req, res) {
     req.body?.action === 'growth_hub_withdraw' ||
     req.body?.action === 'growth_hub_claim' ||
     req.body?.action === 'growth_hub_promotion_request' ||
-    req.body?.action === 'growth_hub_profile_update'
+    req.body?.action === 'growth_hub_profile_update' ||
+    req.body?.action === 'growth_hub_achievement_download' ||
+    req.body?.action === 'growth_hub_achievement_celebration_seen'
   ) {
     return handleGrowthHubAction(req, res, req.body.action);
   }

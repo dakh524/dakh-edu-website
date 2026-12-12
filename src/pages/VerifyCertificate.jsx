@@ -69,19 +69,23 @@ const VerifyCertificate = () => {
 
   // Automatically verify on load when arriving from a QR code (?token=...) or direct ID link (?id=...)
   useEffect(() => {
-    if (tokenParam) {
-      runVerification({ token: tokenParam });
-    } else if (idParam) {
-      setManualId(idParam);
-      runVerification({ id: idParam });
-    }
+    if (!tokenParam && !idParam) return undefined;
+    const timer = setTimeout(() => {
+      if (tokenParam) {
+        runVerification({ token: tokenParam });
+      } else if (idParam) {
+        setManualId(idParam);
+        runVerification({ id: idParam });
+      }
+    }, 0);
+    return () => clearTimeout(timer);
   }, [tokenParam, idParam, runVerification]);
 
   const handleManualSubmit = (e) => {
     e.preventDefault();
     const cleaned = manualId.trim();
     if (!cleaned) {
-      setInputError('Please enter an Intern ID (e.g. DES/INT/2026/0078) or Certificate ID (e.g. DES/CERT/2026/0078).');
+      setInputError('Please enter an Intern ID (e.g. DES/INT/2026/0078) or Certificate ID (e.g. DES/CERT/2026/0078 or DES/GROWTH/2026/000001).');
       return;
     }
     setSearchParams({ id: cleaned }, { replace: true });
@@ -151,7 +155,7 @@ const VerifyCertificate = () => {
             </h1>
 
             <p className="mt-3 text-sm sm:text-base text-slate-600 max-w-xl mx-auto font-medium">
-              Scan the QR code on any official DAKH EDU SOLUTIONS Internship Certificate for instant verification, or enter the Intern ID / Certificate ID below.
+              Scan the QR code on any official DAKH EDU SOLUTIONS Internship or Achievement Certificate for instant verification, or enter the Intern ID / Certificate ID below.
             </p>
           </div>
 
@@ -172,7 +176,7 @@ const VerifyCertificate = () => {
                       setManualId(e.target.value);
                       if (inputError) setInputError('');
                     }}
-                    placeholder="e.g. DES/INT/2026/0078 or DES/CERT/2026/0078"
+                    placeholder="e.g. DES/INT/2026/0078, DES/CERT/2026/0078, or DES/GROWTH/2026/000001"
                     className="w-full pl-11 pr-4 py-3.5 rounded-2xl border border-slate-200 focus:border-purple-600 focus:ring-4 focus:ring-purple-500/15 outline-none text-sm font-mono font-bold text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 bg-slate-50/70 focus:bg-white transition-all"
                   />
                 </div>
@@ -240,7 +244,11 @@ const VerifyCertificate = () => {
                 className="bg-white rounded-3xl overflow-hidden shadow-2xl shadow-purple-900/10 border border-purple-200/80"
               >
                 {/* Verified Top Banner */}
-                <div className="bg-gradient-to-r from-[#620866] via-[#7b157f] to-orange-500 px-6 sm:px-8 py-6 text-white">
+                <div className={`${
+                  result.certificate.certificateType === 'growth_achievement'
+                    ? 'bg-gradient-to-r from-[#301B3D] via-[#57296D] to-[#D19B43]'
+                    : 'bg-gradient-to-r from-[#620866] via-[#7b157f] to-orange-500'
+                } px-6 sm:px-8 py-6 text-white`}>
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div className="flex items-center gap-3.5">
                       <div className="w-12 h-12 rounded-2xl bg-white/15 backdrop-blur-md border border-white/25 flex items-center justify-center shrink-0">
@@ -249,10 +257,12 @@ const VerifyCertificate = () => {
                       <div>
                         <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider bg-emerald-400/20 text-emerald-100 border border-emerald-300/30 px-2.5 py-0.5 rounded-full">
                           <ShieldCheck className="w-3.5 h-3.5" />
-                          Verified Authentic Certificate
+                          {result.certificate.certificateType === 'growth_achievement'
+                            ? 'Verified Achievement Credential'
+                            : 'Verified Authentic Certificate'}
                         </span>
                         <h2 className="text-xl sm:text-2xl font-black mt-1 tracking-tight">
-                          {result.certificate.studentName}
+                          {result.certificate.recipientName || result.certificate.studentName}
                         </h2>
                       </div>
                     </div>
@@ -285,19 +295,27 @@ const VerifyCertificate = () => {
 
                   {/* Official Certification Type Banner */}
                   <div className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${
-                    result.certificate.certificateType === 'participation'
-                      ? 'bg-gradient-to-r from-orange-50 to-purple-50/70 border-orange-200'
-                      : 'bg-gradient-to-r from-purple-50 to-emerald-50/60 border-purple-200'
+                    result.certificate.certificateType === 'growth_achievement'
+                      ? 'bg-gradient-to-r from-[#57296D]/10 via-[#EEEDEA]/60 to-[#D19B43]/15 border-[#D19B43]/40'
+                      : result.certificate.certificateType === 'participation'
+                        ? 'bg-gradient-to-r from-orange-50 to-purple-50/70 border-orange-200'
+                        : 'bg-gradient-to-r from-purple-50 to-emerald-50/60 border-purple-200'
                   }`}>
                     <div className="flex items-center gap-3">
                       <div className={`p-2.5 rounded-xl bg-white shadow-xs ${
-                        result.certificate.certificateType === 'participation' ? 'text-orange-600' : 'text-[#620866]'
+                        result.certificate.certificateType === 'growth_achievement'
+                          ? 'text-[#D19B43]'
+                          : result.certificate.certificateType === 'participation'
+                            ? 'text-orange-600'
+                            : 'text-[#620866]'
                       }`}>
                         <Award className="w-5 h-5" />
                       </div>
                       <div>
                         <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                          Certification Type
+                          {result.certificate.certificateType === 'growth_achievement'
+                            ? 'Credential Category (Non-Internship Recognition)'
+                            : 'Certification Type'}
                         </div>
                         <div className="text-sm sm:text-base font-black text-slate-900">
                           {result.certificate.certificationType || 'Internship Completion – Project Verified'}
@@ -305,82 +323,126 @@ const VerifyCertificate = () => {
                       </div>
                     </div>
                     <span className={`px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wider border ${
-                      result.certificate.certificateType === 'participation'
-                        ? 'bg-orange-100 text-orange-800 border-orange-200'
-                        : 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                      result.certificate.certificateType === 'growth_achievement'
+                        ? 'bg-[#57296D] text-white border-[#57296D]'
+                        : result.certificate.certificateType === 'participation'
+                          ? 'bg-orange-100 text-orange-800 border-orange-200'
+                          : 'bg-emerald-100 text-emerald-800 border-emerald-200'
                     }`}>
-                      {result.certificate.certificateType === 'participation' ? 'Training Verified' : 'Project Verified'}
+                      {result.certificate.certificateType === 'growth_achievement'
+                        ? 'Growth Achievement'
+                        : result.certificate.certificateType === 'participation'
+                          ? 'Training Verified'
+                          : 'Project Verified'}
                     </span>
                   </div>
 
-                  {/* Highlights Row */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="p-4 rounded-2xl bg-purple-50/70 border border-purple-100 flex items-start gap-3">
-                      <div className="p-2 rounded-xl bg-white text-[#620866] shadow-xs">
-                        <BookOpen className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-purple-700/80">
-                          Internship Domain
-                        </div>
-                        <div className="text-sm font-black text-slate-900 mt-0.5">
-                          {result.certificate.domain}
-                        </div>
-                      </div>
+                  {result.certificate.certificateType === 'growth_achievement' ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+                      <DetailRow
+                        icon={User}
+                        label="Recipient Name"
+                        value={result.certificate.recipientName || result.certificate.studentName}
+                      />
+                      <DetailRow
+                        icon={Hash}
+                        label="Certificate ID"
+                        value={result.certificate.certificateId}
+                        mono
+                      />
+                      <DetailRow
+                        icon={Award}
+                        label="Award Title"
+                        value={result.certificate.achievementTitle || 'Certificate of Achievement'}
+                      />
+                      <DetailRow
+                        icon={Calendar}
+                        label="Date of Issue"
+                        value={result.certificate.issueDate}
+                      />
+                      <DetailRow
+                        icon={Building2}
+                        label="Issued By"
+                        value={result.certificate.organization || 'DAKH Edu Solutions'}
+                      />
+                      <DetailRow
+                        icon={ShieldCheck}
+                        label="Verification Status"
+                        value={result.certificate.status || 'Verified & Active'}
+                      />
                     </div>
+                  ) : (
+                    <>
+                      {/* Highlights Row */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="p-4 rounded-2xl bg-purple-50/70 border border-purple-100 flex items-start gap-3">
+                          <div className="p-2 rounded-xl bg-white text-[#620866] shadow-xs">
+                            <BookOpen className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <div className="text-[11px] font-bold uppercase tracking-wider text-purple-700/80">
+                              Internship Domain
+                            </div>
+                            <div className="text-sm font-black text-slate-900 mt-0.5">
+                              {result.certificate.domain}
+                            </div>
+                          </div>
+                        </div>
 
-                    {result.certificate.certificateType === 'participation' ? (
-                      <div className="p-4 rounded-2xl bg-orange-50/70 border border-orange-100 flex items-start gap-3">
-                        <div className="p-2 rounded-xl bg-white text-orange-600 shadow-xs">
-                          <ShieldCheck className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <div className="text-[11px] font-bold uppercase tracking-wider text-orange-700/80">
-                            Verification Annexure
+                        {result.certificate.certificateType === 'participation' ? (
+                          <div className="p-4 rounded-2xl bg-orange-50/70 border border-orange-100 flex items-start gap-3">
+                            <div className="p-2 rounded-xl bg-white text-orange-600 shadow-xs">
+                              <ShieldCheck className="w-4 h-4" />
+                            </div>
+                            <div>
+                              <div className="text-[11px] font-bold uppercase tracking-wider text-orange-700/80">
+                                Verification Annexure
+                              </div>
+                              <div className="text-sm font-black text-slate-900 mt-0.5">
+                                Training Participation Only
+                              </div>
+                            </div>
                           </div>
-                          <div className="text-sm font-black text-slate-900 mt-0.5">
-                            Training Participation Only
+                        ) : (
+                          <div className="p-4 rounded-2xl bg-orange-50/70 border border-orange-100 flex items-start gap-3">
+                            <div className="p-2 rounded-xl bg-white text-orange-600 shadow-xs">
+                              <FolderGit2 className="w-4 h-4" />
+                            </div>
+                            <div>
+                              <div className="text-[11px] font-bold uppercase tracking-wider text-orange-700/80">
+                                Verified Project Title
+                              </div>
+                              <div className="text-sm font-black text-slate-900 mt-0.5">
+                                {result.certificate.projectTitle}
+                              </div>
+                            </div>
                           </div>
-                        </div>
+                        )}
                       </div>
-                    ) : (
-                      <div className="p-4 rounded-2xl bg-orange-50/70 border border-orange-100 flex items-start gap-3">
-                        <div className="p-2 rounded-xl bg-white text-orange-600 shadow-xs">
-                          <FolderGit2 className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <div className="text-[11px] font-bold uppercase tracking-wider text-orange-700/80">
-                            Verified Project Title
-                          </div>
-                          <div className="text-sm font-black text-slate-900 mt-0.5">
-                            {result.certificate.projectTitle}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
 
-                  {/* Structured Credential Grid */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
-                    <DetailRow icon={User} label="Intern Name" value={result.certificate.studentName} />
-                    <DetailRow icon={Hash} label="Intern ID" value={result.certificate.internId} mono />
-                    <DetailRow icon={Building2} label="College / Institution" value={result.certificate.college} />
-                    <DetailRow icon={Monitor} label="Mode of Internship" value={result.certificate.mode} />
-                    <DetailRow
-                      icon={Calendar}
-                      label="Internship Period"
-                      value={
-                        result.certificate.startDate && result.certificate.endDate
-                          ? `${result.certificate.startDate} to ${result.certificate.endDate}`
-                          : result.certificate.duration
-                      }
-                    />
-                    <DetailRow icon={Award} label="Duration" value={result.certificate.duration} />
-                    {result.certificate.issueDate && (
-                      <DetailRow icon={Calendar} label="Date of Issue" value={result.certificate.issueDate} />
-                    )}
-                    <DetailRow icon={ShieldCheck} label="Issuing Authority" value={result.certificate.organization} />
-                  </div>
+                      {/* Structured Credential Grid */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+                        <DetailRow icon={User} label="Intern Name" value={result.certificate.studentName} />
+                        <DetailRow icon={Hash} label="Intern ID" value={result.certificate.internId} mono />
+                        <DetailRow icon={Building2} label="College / Institution" value={result.certificate.college} />
+                        <DetailRow icon={Monitor} label="Mode of Internship" value={result.certificate.mode} />
+                        <DetailRow
+                          icon={Calendar}
+                          label="Internship Period"
+                          value={
+                            result.certificate.startDate && result.certificate.endDate
+                              ? `${result.certificate.startDate} to ${result.certificate.endDate}`
+                              : result.certificate.duration
+                          }
+                        />
+                        <DetailRow icon={Award} label="Duration" value={result.certificate.duration} />
+                        {result.certificate.issueDate && (
+                          <DetailRow icon={Calendar} label="Date of Issue" value={result.certificate.issueDate} />
+                        )}
+                        <DetailRow icon={ShieldCheck} label="Issuing Authority" value={result.certificate.organization} />
+                      </div>
+                    </>
+                  )}
 
                   {/* Authenticity Footer Note */}
                   <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
