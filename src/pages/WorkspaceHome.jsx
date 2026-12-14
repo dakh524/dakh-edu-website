@@ -24,7 +24,10 @@ import {
   Trophy,
   FilePlus2,
   ShieldCheck,
-  PhoneCall
+  PhoneCall,
+  KeyRound,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import {
@@ -74,6 +77,65 @@ const WorkspaceHome = () => {
   // Profile form
   const [profileForm, setProfileForm] = useState({ fullName: '', college: '', phone: '', upiId: '' });
   const [savingProfile, setSavingProfile] = useState(false);
+
+  // Change Password form (used both for mandatory temporary password prompt & My Profile)
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState('');
+
+  const handlePasswordChange = async (e) => {
+    e.preventDefault();
+    setPasswordError('');
+    if (newPassword.length < 8) {
+      setPasswordError('New password must be at least 8 characters long.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError('Passwords do not match.');
+      return;
+    }
+
+    setSavingPassword(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await fetch('/api/submit-payment-utr', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session?.access_token || ''}`
+        },
+        body: JSON.stringify({
+          action: 'growth_hub_change_password',
+          newPassword
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to update password.');
+      }
+
+      setNewPassword('');
+      setConfirmPassword('');
+      setDashboard((prev) =>
+        prev
+          ? {
+              ...prev,
+              profile: {
+                ...(prev.profile || {}),
+                mustChangePassword: false
+              }
+            }
+          : prev
+      );
+      showToast('Password updated successfully!');
+    } catch (err) {
+      setPasswordError(err.message || 'Unable to update password.');
+    } finally {
+      setSavingPassword(false);
+    }
+  };
 
   const showToast = (msg, isError = false) => {
     setToast({ msg, isError });
@@ -1675,6 +1737,72 @@ const WorkspaceHome = () => {
                   {savingProfile ? 'Saving...' : 'Save Changes'}
                 </button>
               </form>
+
+              {/* Change Password Card inside My Profile */}
+              <div className="pt-6 border-t border-slate-200 space-y-4">
+                <div className="flex items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-purple-700" />
+                  <div>
+                    <h2 className="text-base font-extrabold text-slate-950">Change Password</h2>
+                    <p className="text-xs text-slate-500">
+                      Set a new private password for your DAKH Workspace account (minimum 8 characters).
+                    </p>
+                  </div>
+                </div>
+
+                {passwordError && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{passwordError}</span>
+                  </div>
+                )}
+
+                <form onSubmit={handlePasswordChange} className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">New Password</label>
+                      <div className="relative">
+                        <input
+                          type={showNewPassword ? 'text' : 'password'}
+                          required
+                          minLength={8}
+                          value={newPassword}
+                          onChange={(e) => setNewPassword(e.target.value)}
+                          placeholder="At least 8 characters"
+                          className="w-full px-3.5 py-2.5 pr-10 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:bg-white focus:border-purple-600 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowNewPassword((v) => !v)}
+                          aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                        >
+                          {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Confirm New Password</label>
+                      <input
+                        type={showNewPassword ? 'text' : 'password'}
+                        required
+                        minLength={8}
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        placeholder="Re-enter new password"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:bg-white focus:border-purple-600 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={savingPassword}
+                    className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-purple-800 text-white text-xs sm:text-sm font-bold transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {savingPassword ? 'Updating...' : 'Update Password'}
+                  </button>
+                </form>
+              </div>
             </section>
           )}
 
@@ -1690,6 +1818,85 @@ const WorkspaceHome = () => {
           )}
         </main>
       </div>
+
+      {/* Mandatory New Password Prompt when Admin set a Temporary Password */}
+      {profile?.mustChangePassword && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="set-new-password-title"
+        >
+          <div className="bg-white rounded-2xl w-full max-w-md border border-slate-200 shadow-2xl overflow-hidden">
+            <div className="px-6 py-4 bg-gradient-to-r from-[#301B3D] to-[#57296D] text-white flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+                <KeyRound className="w-5 h-5 text-amber-300" />
+              </div>
+              <div>
+                <h2 id="set-new-password-title" className="text-base font-extrabold">
+                  Set Your New Password
+                </h2>
+                <p className="text-[11px] text-purple-200">
+                  You signed in with a temporary password. Please create your own private password to continue.
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handlePasswordChange} className="p-6 space-y-4">
+              {passwordError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{passwordError}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">New Password</label>
+                <div className="relative">
+                  <input
+                    type={showNewPassword ? 'text' : 'password'}
+                    required
+                    minLength={8}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Minimum 8 characters"
+                    className="w-full px-3.5 py-2.5 pr-10 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:bg-white focus:border-purple-600 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword((v) => !v)}
+                    aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Confirm New Password</label>
+                <input
+                  type={showNewPassword ? 'text' : 'password'}
+                  required
+                  minLength={8}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter your new password"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:bg-white focus:border-purple-600 focus:outline-none"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingPassword}
+                className="w-full py-3 rounded-xl bg-[#57296D] hover:bg-[#301B3D] text-white text-sm font-extrabold cursor-pointer disabled:opacity-50 transition-colors"
+              >
+                {savingPassword ? 'Updating Password...' : 'Save New Password & Continue'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

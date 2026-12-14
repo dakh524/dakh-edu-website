@@ -396,6 +396,7 @@ export async function verifyGrowthPartnerSession(token, client = supabaseAdmin) 
       teamInviteCode,
       parentPartnerId: dbRow?.parent_partner_id || authUser.app_metadata?.parent_partner_id || null,
       managerId: dbRow?.manager_id || authUser.app_metadata?.manager_id || null,
+      mustChangePassword: Boolean(authUser.app_metadata?.must_change_password),
       status: PARTNER_STATUS.APPROVED
     }
   };
@@ -853,5 +854,162 @@ export async function removeGrowthPartnerSafely(authUserId, adminEmail = 'admin'
     statusCode: 200,
     authDeleted: true,
     message: `Removed ${email} from Supabase Auth. Referral, earnings, and student history preserved.`
+  };
+}
+
+/**
+ * Generates a readable high-entropy temporary password (e.g. DAKH-7K4M-9P2X).
+ * Excludes visually ambiguous characters (0, O, 1, I, l).
+ */
+export function generateReadableTemporaryPassword() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.randomBytes(8);
+  let part1 = '';
+  let part2 = '';
+  for (let i = 0; i < 4; i++) {
+    part1 += alphabet[bytes[i] % alphabet.length];
+    part2 += alphabet[bytes[i + 4] % alphabet.length];
+  }
+  return `DAKH-${part1}-${part2}`;
+}
+
+/**
+ * Admin-only: Sets a temporary password in Supabase Auth (bcrypt hashed; NEVER stored in plaintext)
+ * and marks app_metadata.must_change_password = true so the partner is prompted to set their own
+ * password right after signing in.
+ */
+export async function setPartnerTemporaryPasswordAdmin(
+  { authUserId, temporaryPassword = '', actorEmail = 'admin' },
+  client = supabaseAdmin
+) {
+  if (!authUserId) {
+    return { ok: false, statusCode: 400, error: 'Missing partner authUserId.' };
+  }
+
+  const { data: userData, error: fetchErr } = await client.auth.admin.getUserById(authUserId);
+  const targetUser = userData?.user;
+  if (fetchErr || !targetUser) {
+    return { ok: false, statusCode: 404, error: 'Partner auth account not found.' };
+  }
+
+  const email = (targetUser.email || '').trim().toLowerCase();
+  const protectedAdmins = getProtectedAdminEmails();
+  if (protectedAdmins.has(email)) {
+    return {
+      ok: false,
+      statusCode: 403,
+      error: 'Protected administrator passwords cannot be changed from Partner Management.'
+    };
+  }
+
+  const trimmedInput = String(temporaryPassword || '').trim();
+  const finalTempPassword = trimmedInput || generateReadableTemporaryPassword();
+
+  if (finalTempPassword.length < 8 || finalTempPassword.length > 72) {
+    return {
+      ok: false,
+      statusCode: 400,
+      error: 'Temporary password must be between 8 and 72 characters.'
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const existingAppMeta = targetUser.app_metadata || {};
+
+  const { error: updateErr } = await client.auth.admin.updateUserById(authUserId, {
+    password: finalTempPassword,
+    app_metadata: {
+      ...existingAppMeta,
+      must_change_password: true,
+      temp_password_set_at: nowIso,
+      temp_password_set_by: actorEmail
+    }
+  });
+
+  if (updateErr) {
+    return {
+      ok: false,
+      statusCode: 500,
+      error: updateErr.message || 'Failed to set temporary password.'
+    };
+  }
+
+  // Record audit log (strictly WITHOUT storing the password!)
+  try {
+    await client.from('growth_audit_logs').insert([
+      {
+        action: 'PARTNER_TEMP_PASSWORD_SET',
+        actor_email: actorEmail,
+        target_id: authUserId,
+        details: {
+          partner_email: email,
+          must_change_password: true,
+          mode: trimmedInput ? 'custom' : 'auto_generated'
+        }
+      }
+    ]);
+  } catch {
+    // Non-fatal if audit table is unavailable
+  }
+
+  return {
+    ok: true,
+    statusCode: 200,
+    temporaryPassword: finalTempPassword,
+    email,
+    message:
+      'Temporary password set. Share it once with the partner — they will be asked to choose a new password upon login.'
+  };
+}
+
+/**
+ * Authenticated Partner/Associate/Manager: Changes their own password in Supabase Auth
+ * and clears app_metadata.must_change_password. Never stores plaintext passwords.
+ */
+export async function changePartnerOwnPassword(
+  { authUserId, newPassword = '' },
+  client = supabaseAdmin
+) {
+  if (!authUserId) {
+    return { ok: false, statusCode: 401, error: 'Unauthorized.' };
+  }
+
+  const cleanPass = String(newPassword || '');
+  if (cleanPass.length < 8 || cleanPass.length > 72) {
+    return {
+      ok: false,
+      statusCode: 400,
+      error: 'New password must be between 8 and 72 characters.'
+    };
+  }
+
+  const { data: userData, error: fetchErr } = await client.auth.admin.getUserById(authUserId);
+  const targetUser = userData?.user;
+  if (fetchErr || !targetUser) {
+    return { ok: false, statusCode: 404, error: 'Account not found.' };
+  }
+
+  const existingAppMeta = targetUser.app_metadata || {};
+  const { error: updateErr } = await client.auth.admin.updateUserById(authUserId, {
+    password: cleanPass,
+    app_metadata: {
+      ...existingAppMeta,
+      must_change_password: false,
+      password_changed_at: new Date().toISOString()
+    }
+  });
+
+  if (updateErr) {
+    return {
+      ok: false,
+      statusCode: 500,
+      error: updateErr.message || 'Failed to update password.'
+    };
+  }
+
+  return {
+    ok: true,
+    statusCode: 200,
+    message: 'Password updated successfully.'
   };
 }

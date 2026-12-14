@@ -17,7 +17,8 @@ import {
   listGrowthPartners,
   approveGrowthPartner,
   suspendGrowthPartner,
-  removeGrowthPartnerSafely
+  removeGrowthPartnerSafely,
+  setPartnerTemporaryPasswordAdmin
 } from './_lib/growthPartnerAuth.js';
 import {
   creditCommissionForApprovedRegistration,
@@ -689,6 +690,22 @@ export default async function handler(req, res) {
         reconciled: result.reconciled,
         withdrawal: result.withdrawal,
         wallet: result.wallet,
+        message: result.message,
+        error: result.error
+      });
+    }
+
+    if (rawBody.action === 'growth_partner_set_temp_password') {
+      res.setHeader('Content-Type', 'application/json');
+      const result = await setPartnerTemporaryPasswordAdmin({
+        authUserId: rawBody.authUserId,
+        temporaryPassword: rawBody.temporaryPassword,
+        actorEmail: user.email || 'admin'
+      });
+      return res.status(result.statusCode).json({
+        success: result.ok,
+        temporaryPassword: result.temporaryPassword || null,
+        email: result.email || null,
         message: result.message,
         error: result.error
       });

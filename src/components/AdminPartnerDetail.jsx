@@ -20,7 +20,11 @@ import {
   ShieldCheck,
   History,
   X,
-  IndianRupee
+  IndianRupee,
+  KeyRound,
+  Copy,
+  Check,
+  Share2
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
@@ -56,6 +60,57 @@ const AdminPartnerDetail = ({ partnerId, onBack, onSelectPartner }) => {
     adminNote: ''
   });
   const [submittingPay, setSubmittingPay] = useState(false);
+
+  // Set Temporary Password state (shown once to admin; never stored in plaintext)
+  const [showTempPassBox, setShowTempPassBox] = useState(false);
+  const [customTempPass, setCustomTempPass] = useState('');
+  const [settingTempPass, setSettingTempPass] = useState(false);
+  const [generatedTempPass, setGeneratedTempPass] = useState(null);
+  const [copiedTempPass, setCopiedTempPass] = useState(false);
+
+  const handleSetTemporaryPassword = async (e) => {
+    e.preventDefault();
+    if (!detail?.partner?.id) return;
+    setError(null);
+    setNotice(null);
+    setSettingTempPass(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await fetch('/api/issue-certificate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session?.access_token || ''}`
+        },
+        body: JSON.stringify({
+          action: 'growth_partner_set_temp_password',
+          authUserId: detail.partner.id,
+          temporaryPassword: customTempPass.trim()
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to set temporary password.');
+      }
+      setGeneratedTempPass(data.temporaryPassword);
+      setCustomTempPass('');
+      setNotice(data.message || 'Temporary password set successfully.');
+    } catch (err) {
+      setError(err.message || 'Failed to set temporary password.');
+    } finally {
+      setSettingTempPass(false);
+    }
+  };
+
+  const handleCopyTempPass = async (val) => {
+    try {
+      await navigator.clipboard.writeText(val);
+      setCopiedTempPass(true);
+      setTimeout(() => setCopiedTempPass(false), 2000);
+    } catch {
+      setError('Could not copy automatically. Please select and copy the password manually.');
+    }
+  };
 
   const loadDetail = useCallback(async () => {
     setLoading(true);
@@ -383,6 +438,90 @@ const AdminPartnerDetail = ({ partnerId, onBack, onSelectPartner }) => {
               <span className="text-slate-500 block">Registered UPI Details</span>
               <span className="font-mono font-bold text-purple-800">{partner.upiId || 'Not configured'}</span>
             </div>
+          </div>
+
+          {/* Temporary Password Reset (Partner changes it upon next login) */}
+          <div className="pt-3 border-t border-slate-100 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-purple-700" />
+                <div>
+                  <div className="text-xs font-extrabold text-slate-900">Temporary Password Access</div>
+                  <div className="text-[11px] text-slate-500">
+                    Set a one-time temporary password; partner will be prompted to set their own new password after login.
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowTempPassBox((v) => !v);
+                  setGeneratedTempPass(null);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 text-xs font-bold cursor-pointer transition-colors"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                {showTempPassBox ? 'Close' : 'Set Temporary Password'}
+              </button>
+            </div>
+
+            {showTempPassBox && (
+              <form
+                onSubmit={handleSetTemporaryPassword}
+                className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/90 space-y-3"
+              >
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={customTempPass}
+                    onChange={(e) => setCustomTempPass(e.target.value)}
+                    placeholder="Leave blank to auto-generate (or type 8+ chars)"
+                    className="flex-1 px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs font-mono focus:border-purple-600 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={settingTempPass}
+                    className="px-4 py-2 rounded-lg bg-[#6d28d9] hover:bg-[#5b21b6] text-white text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0"
+                  >
+                    {settingTempPass ? 'Setting...' : customTempPass.trim() ? 'Set Password' : 'Auto-Generate & Set'}
+                  </button>
+                </div>
+
+                {generatedTempPass && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
+                    <div className="text-[11px] font-bold text-emerald-900">
+                      Temporary Password (shown once — never stored in plaintext):
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <code className="px-3 py-1.5 rounded-lg bg-white border border-emerald-300 font-mono text-sm font-black text-slate-950 select-all">
+                        {generatedTempPass}
+                      </code>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyTempPass(generatedTempPass)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-emerald-300 hover:bg-emerald-100 text-emerald-900 text-xs font-bold cursor-pointer"
+                        >
+                          {copiedTempPass ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                          {copiedTempPass ? 'Copied' : 'Copy'}
+                        </button>
+                        <a
+                          href={`https://wa.me/${String(partner.phone || '').replace(/\D/g, '')}?text=${encodeURIComponent(
+                            `Hi ${partner.fullName},\n\nYour temporary DAKH Workspace login password has been set:\nLogin URL: https://www.dakhedusolutions.in/workspace\nEmail: ${partner.email}\nTemporary Password: ${generatedTempPass}\n\nAfter logging in, please set your own new password.`
+                          )}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                        >
+                          <Share2 className="w-3.5 h-3.5" />
+                          WhatsApp
+                        </a>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </form>
+            )}
           </div>
         </div>
 

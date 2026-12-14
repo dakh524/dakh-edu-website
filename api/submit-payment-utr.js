@@ -8,7 +8,8 @@ import {
   registerGrowthPartner,
   verifyGrowthPartnerSession,
   verifyWorkspaceAdminSession,
-  verifyWorkspaceSession
+  verifyWorkspaceSession,
+  changePartnerOwnPassword
 } from './_lib/growthPartnerAuth.js';
 import {
   ensurePartnerDbRow,
@@ -519,6 +520,18 @@ async function handleGrowthHubAction(req, res, action) {
       return res.status(200).send(Buffer.from(pdfBytes));
     }
 
+    if (action === 'growth_hub_change_password') {
+      const result = await changePartnerOwnPassword({
+        authUserId: partner.id,
+        newPassword: req.body?.newPassword
+      });
+      return res.status(result.statusCode).json({
+        success: result.ok,
+        message: result.message,
+        error: result.error
+      });
+    }
+
     if (action === 'growth_hub_profile_update') {
       const cleanName = String(req.body?.fullName || partner.fullName || '').trim();
       const cleanCollege = String(req.body?.college || partner.college || '').trim();
@@ -592,6 +605,7 @@ export default async function handler(req, res) {
     req.body?.action === 'growth_hub_claim' ||
     req.body?.action === 'growth_hub_promotion_request' ||
     req.body?.action === 'growth_hub_profile_update' ||
+    req.body?.action === 'growth_hub_change_password' ||
     req.body?.action === 'growth_hub_achievement_download' ||
     req.body?.action === 'growth_hub_achievement_celebration_seen'
   ) {
