@@ -391,6 +391,10 @@ const WorkspaceHome = () => {
 
   const whatsappPromoMessages = [
     {
+      title: 'Internship Opportunity Pitch (₹399)',
+      body: `🚀 INTERNSHIP OPPORTUNITY – DAKH EDU SOLUTIONS\nKickstart your career with our online internship programme at just ₹399!\n\n🎯 Available Domains:\n• Web Development\n• Full Stack Development\n• Generative AI\n• AWS Cloud Foundations\n• PCB Design\n• Vibe Coding\n\n🎓 Internship Benefits:\n✅ Hands-on project experience\n✅ Mentor guidance and support\n✅ Internship offer letter\n✅ Verified completion certificate\n✅ Industry-relevant skills\n✅ Flexible online learning\n\n💰 Registration Fee: ₹399 Only\n🔗 Register Now:\n${SITE_ORIGIN}/apply-internship?plan=Internship%20Program&price=399&ref=${encodeURIComponent(referralCode)}\nReferral Code: ${referralCode}\n\n📞 For enquiries: +91 8778317180\n\nDon't just learn technology. Build with it!\nDAKH EDU SOLUTIONS\nBuilding a Better Nation.`
+    },
+    {
       title: 'Growth Associate Recruitment Pitch',
       body: `Earn While You Learn with DAKH Edu Solutions!\n\nJoin our Business Growth Associate (BGA) programme and develop your communication, marketing, sales and leadership skills while earning through verified referrals and business opportunities.\n- Free registration\n- Remote opportunities across India\n- Flexible working hours\n- Performance-based earnings and weekly payouts\n- Achievement certificates and milestone rewards\n- Career growth and promotion opportunities\n- ₹2–4 LPA career opportunity upon meeting eligibility criteria and successful selection\n\nStart your professional journey with DAKH Edu Solutions today!\n\nRegister Now: ${isPartner && teamInviteLink ? teamInviteLink : 'https://www.dakhedusolutions.in/workspace'}${isPartner && teamInviteCode ? `\nTeam Invite Code: ${teamInviteCode}` : ''}`
     },
@@ -1437,6 +1441,7 @@ const WorkspaceHome = () => {
                   {/* Posters */}
                   <div className="lg:col-span-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-4">
                     {[
+                      { title: 'Internship Opportunity ₹399 Poster', src: '/internship-399-poster.jpg', file: 'DAKH_Internship_399_Poster.jpg' },
                       { title: 'Business Growth Associate (BGA) Poster', src: '/bga-earn-while-you-learn.jpg', file: 'DAKH_BGA_Earn_While_You_Learn_Poster.jpg' },
                       { title: 'Special Offer Internship Poster', src: '/special-offer-announcement.jpg', file: 'DAKH_Internship_Offer_Poster.jpg' },
                       { title: 'Internship Program Overview', src: '/internship-offer.png', file: 'DAKH_Internship_Overview.png' }
