@@ -14,6 +14,11 @@ import {
   executeSafeAuthCleanupForUser
 } from './_lib/authCleanup.js';
 import {
+  auditStudentCredentials,
+  recoverSingleStudentCredential,
+  createManualStudentAdmin
+} from './_lib/studentCredentialService.js';
+import {
   listGrowthPartners,
   approveGrowthPartner,
   suspendGrowthPartner,
@@ -152,6 +157,14 @@ export default async function handler(req, res) {
         res.setHeader('Content-Type', 'application/json');
         res.setHeader('Cache-Control', 'no-store');
         return res.status(200).json({ success: true, ...previewData });
+      }
+
+      // Mode: Read-only Student Credential Synchronization Audit (modifies ZERO records)
+      if (queryMode === 'student_credential_audit') {
+        const auditData = await auditStudentCredentials();
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(200).json({ success: true, ...auditData });
       }
 
       // Mode: List Growth Partners stored in Supabase Auth & growth_partners table
@@ -692,6 +705,37 @@ export default async function handler(req, res) {
         wallet: result.wallet,
         message: result.message,
         error: result.error
+      });
+    }
+
+    if (rawBody.action === 'student_credential_recovery') {
+      res.setHeader('Content-Type', 'application/json');
+      const result = await recoverSingleStudentCredential({
+        studentId: rawBody.studentId,
+        recoveryMode: rawBody.recoveryMode || 'setup_link',
+        customPassword: rawBody.customPassword || '',
+        actorEmail: user.email || 'admin'
+      });
+      return res.status(result.statusCode).json({
+        success: result.ok,
+        ...result
+      });
+    }
+
+    if (rawBody.action === 'student_create_manual') {
+      res.setHeader('Content-Type', 'application/json');
+      const result = await createManualStudentAdmin({
+        fullName: rawBody.fullName,
+        email: rawBody.email,
+        domain: rawBody.domain,
+        duration: rawBody.duration,
+        startDate: rawBody.startDate,
+        endDate: rawBody.endDate,
+        internNumber: rawBody.internNumber
+      });
+      return res.status(result.statusCode).json({
+        success: result.ok,
+        ...result
       });
     }
 

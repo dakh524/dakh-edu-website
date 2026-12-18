@@ -140,11 +140,11 @@ export function getPaymentApprovalEmailHtml({
   domain,
   internNumber,
   loginEmail,
-  password,
+  password = null,
+  passwordSetupLink = null,
   includeCredentials = true
 }) {
   const displayLoginId = internNumber || loginEmail || 'Your Registered Email';
-  const displayPassword = password || 'Provided during registration';
   const loginUrl = 'https://www.dakhedusolutions.in/student/login';
 
   return `
@@ -202,8 +202,14 @@ export function getPaymentApprovalEmailHtml({
                     <p style="font-size:14px;line-height:1.9;color:#334155;margin:0;">
                       <strong>Login ID</strong> — <span style="font-family:monospace;font-weight:700;color:#7c3aed;font-size:15px;">${displayLoginId}</span><br>
                       ${loginEmail && internNumber && loginEmail !== internNumber ? `<strong>Registered Email</strong> — <span style="font-family:monospace;font-weight:600;color:#475569;">${loginEmail}</span><br>` : ''}
-                      <strong>Password</strong> — <span style="font-family:monospace;font-weight:700;color:#0f172a;background:#ede9fe;padding:2px 8px;border-radius:4px;border:1px solid #ddd6fe;font-size:15px;">${displayPassword}</span>
+                      ${password ? `<strong>Initial Password</strong> — <span style="font-family:monospace;font-weight:700;color:#0f172a;background:#ede9fe;padding:2px 8px;border-radius:4px;border:1px solid #ddd6fe;font-size:15px;">${password}</span><br><span style="font-size:12px;color:#64748b;">Works on both the DAKH Website and DAKH Intern Android App. You can also set your own password using the secure link below.</span>` : `<strong>Password</strong> — <span style="color:#475569;font-weight:600;">Your existing portal password remains active (unchanged). Need to set or reset it? Use the secure link below.</span>`}
                     </p>
+                    ${passwordSetupLink ? `
+                    <div style="margin-top:14px;">
+                      <a href="${passwordSetupLink}" style="background:#0f172a;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;padding:10px 20px;border-radius:8px;display:inline-block;">
+                        Set / Reset Your Portal Password →
+                      </a>
+                    </div>` : ''}
                   </td>
                 </tr>
               </table>

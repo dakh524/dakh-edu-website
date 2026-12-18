@@ -1,5 +1,6 @@
 import { supabaseAdmin } from './supabaseServer.js';
 import { sendEmailWithRetry } from './resend.js';
+import { ensureStudentOnboardingAuth } from './studentCredentialService.js';
 import { 
   getRegistrationAckEmailHtml, 
   getPaymentApprovalEmailHtml,
@@ -9,72 +10,6 @@ import {
 import { generateOfferLetterPdf } from './pdfGenerator.js';
 import { generateCertificatePdf } from './certificatePdfGenerator.js';
 import { toKolkataYMD } from './certificateUtils.js';
-
-/**
- * Reliably ensures a Supabase Auth user exists for a student with the exact emailed password
- * and confirmed email. Paginates listUsers if the account already exists, checks every error,
- * and never silently sends an email for an un-provisioned or mismatched Auth account.
- */
-async function syncStudentAuthAccount({ email, password, existingAuthId = null }) {
-  const cleanEmail = String(email || '').trim().toLowerCase();
-  if (!cleanEmail || !password) {
-    throw new Error('Cannot provision student Auth account without email and password.');
-  }
-
-  // 1. If we already have an auth_id, try updating it and verify no error was returned
-  if (existingAuthId) {
-    const { data: updData, error: updErr } = await supabaseAdmin.auth.admin.updateUserById(
-      existingAuthId,
-      {
-        email: cleanEmail,
-        password,
-        email_confirm: true
-      }
-    );
-    if (!updErr && updData?.user?.id) {
-      return updData.user.id;
-    }
-    console.warn(`[outboxProcessor] Existing auth_id ${existingAuthId} update failed (${updErr?.message}); falling back to create/lookup.`);
-  }
-
-  // 2. Try creating a fresh Auth user
-  const { data: createdAuth, error: createErr } = await supabaseAdmin.auth.admin.createUser({
-    email: cleanEmail,
-    password,
-    email_confirm: true
-  });
-  if (!createErr && createdAuth?.user?.id) {
-    return createdAuth.user.id;
-  }
-
-  // 3. Account likely already exists by email — paginate listUsers cleanly to locate & update password
-  for (let page = 1; page <= 10; page++) {
-    const { data: listData, error: listErr } = await supabaseAdmin.auth.admin.listUsers({
-      page,
-      perPage: 1000
-    });
-    if (listErr) break;
-    const users = listData?.users || [];
-    const existingAuth = users.find((u) => (u.email || '').trim().toLowerCase() === cleanEmail);
-    if (existingAuth?.id) {
-      const { data: syncData, error: syncErr } = await supabaseAdmin.auth.admin.updateUserById(
-        existingAuth.id,
-        {
-          email: cleanEmail,
-          password,
-          email_confirm: true
-        }
-      );
-      if (syncErr || !syncData?.user?.id) {
-        throw new Error(`Failed to sync password for existing Auth user ${cleanEmail}: ${syncErr?.message || 'unknown error'}`);
-      }
-      return syncData.user.id;
-    }
-    if (users.length < 1000) break;
-  }
-
-  throw new Error(`Unable to provision or locate Supabase Auth user for ${cleanEmail}: ${createErr?.message || 'unknown error'}`);
-}
 
 /**
  * Determine whether Portal Login Credentials should be sent for a registration
@@ -232,9 +167,10 @@ export async function processOutboxJobsInternal(limit = 10) {
 
         const includeCredentials = await shouldSendCredentialsForPayload(payload);
 
-        // 1. Resolve student credentials from students table (skip credential provisioning when coupon disables credentials)
+        // 1. Resolve student onboarding credentials idempotently (NEVER overwrite existing working Supabase Auth passwords!)
         let internNumber = payload.internNumber;
-        let studentPassword = includeCredentials ? (payload.password || payload.tempPassword) : null;
+        let studentInitialPassword = null;
+        let passwordSetupLink = null;
 
         if (includeCredentials) {
           let sData = null;
@@ -277,25 +213,23 @@ export async function processOutboxJobsInternal(limit = 10) {
             internNumber = sData.intern_number;
           }
 
-          // Preserve provided/existing password if present, otherwise generate a fresh temporary password
-          studentPassword =
-            sData?.password ||
-            studentPassword ||
-            `Dakh@${Math.floor(1000 + Math.random() * 9000)}abc`;
-
-          // Guarantee Supabase Auth account is created/updated with the EXACT password before emailing!
+          // Idempotent Auth provisioning:
+          // - Brand-new student -> creates Supabase Auth ONCE, confirms creation, returns one-time initialPassword + setupLink.
+          // - Existing student / resent offer letter / email retry -> PRESERVES existing password, returns setupLink only!
           const authEmail = (payload.email || sData?.email || '').trim().toLowerCase();
-          const syncedAuthId = await syncStudentAuthAccount({
+          const provisioned = await ensureStudentOnboardingAuth({
             email: authEmail,
-            password: studentPassword,
             existingAuthId: sData?.auth_id || null
           });
+
+          studentInitialPassword = provisioned.isNewAccount ? provisioned.initialPassword : null;
+          passwordSetupLink = provisioned.passwordSetupLink || null;
 
           if (sData) {
             await supabaseAdmin
               .from('students')
               .update({
-                auth_id: syncedAuthId,
+                auth_id: provisioned.authId,
                 registration_id: sData.registration_id || job.registration_id || null,
                 intern_number: internNumber || sData.intern_number || null,
                 email: authEmail || sData.email,
@@ -305,7 +239,7 @@ export async function processOutboxJobsInternal(limit = 10) {
               .eq('id', sData.id);
           } else {
             const { error: insErr } = await supabaseAdmin.from('students').insert([{
-              auth_id: syncedAuthId,
+              auth_id: provisioned.authId,
               registration_id: job.registration_id || null,
               full_name: payload.fullName || 'Student',
               email: authEmail,
@@ -343,7 +277,8 @@ export async function processOutboxJobsInternal(limit = 10) {
           domain: payload.domain,
           internNumber: internNumber || payload.internNumber,
           loginEmail: payload.email,
-          password: studentPassword,
+          password: studentInitialPassword,
+          passwordSetupLink,
           includeCredentials
         });
 

@@ -30,3 +30,21 @@ dist-ssr
 test-*.js
 test_out.pdf
 sample_offer_letter_filled.pdf
+
+
+# Android signing keys, credentials & build artifacts (NEVER commit)
+*.jks
+*.keystore
+*.p12
+*.pk8
+*.apk
+*.aab
+key.properties
+keystore.properties
+local.properties
+google-services.json
+dakh-intern-app/android/keystore/
+dakh-intern-app/android/.gradle/
+dakh-intern-app/android/app/build/
+dakh-intern-app/android/build/
+!.env.example

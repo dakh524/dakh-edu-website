@@ -44,7 +44,7 @@ function buildInternNumberCandidates(rawId) {
 }
 
 async function resolveStudentForLogin(cleanId) {
-  const selectCols = 'id, auth_id, registration_id, full_name, email, intern_number, domain, status, end_date, password, created_at';
+  const selectCols = 'id, auth_id, registration_id, full_name, email, intern_number, domain, status, end_date, created_at';
 
   if (cleanId.includes('@')) {
     const { data: rows } = await supabaseAdmin
@@ -208,65 +208,8 @@ async function handleStudentLogin(req, res) {
       }
     }
 
-    if (!authSession && studentMatch?.password && constantTimeEqual(studentMatch.password, cleanPassword)) {
-      // Verified against legacy stored password — seamlessly migrate to Supabase Auth & clear plaintext!
-      let targetAuthId = studentMatch.auth_id || null;
-
-      if (targetAuthId) {
-        const { error: updErr } = await supabaseAdmin.auth.admin.updateUserById(targetAuthId, {
-          email: loginEmail,
-          password: cleanPassword,
-          email_confirm: true
-        });
-        if (updErr) targetAuthId = null;
-      }
-      if (!targetAuthId) {
-        const { data: createdAuth, error: createAuthErr } = await supabaseAdmin.auth.admin.createUser({
-          email: loginEmail,
-          password: cleanPassword,
-          email_confirm: true
-        });
-        if (!createAuthErr && createdAuth?.user?.id) {
-          targetAuthId = createdAuth.user.id;
-        } else {
-          // User may already exist in auth.users by email — paginate cleanly to locate and update password
-          for (let page = 1; page <= 10 && !targetAuthId; page++) {
-            const { data: listData, error: listErr } = await supabaseAdmin.auth.admin.listUsers({
-              page,
-              perPage: 1000
-            });
-            if (listErr) break;
-            const users = listData?.users || [];
-            const existingAuth = users.find((u) => u.email?.toLowerCase() === loginEmail);
-            if (existingAuth?.id) {
-              targetAuthId = existingAuth.id;
-              await supabaseAdmin.auth.admin.updateUserById(targetAuthId, {
-                password: cleanPassword,
-                email_confirm: true
-              });
-            }
-            if (users.length < 1000) break;
-          }
-        }
-      }
-
-      const migratedClient = createSupabaseAuthClient();
-      const { data: migratedSignIn } = await migratedClient.auth.signInWithPassword({
-        email: loginEmail,
-        password: cleanPassword
-      });
-      if (migratedSignIn?.session) {
-        authSession = migratedSignIn.session;
-      }
-
-      if (targetAuthId) {
-        await supabaseAdmin
-          .from('students')
-          .update({ auth_id: targetAuthId, password: null })
-          .eq('id', studentMatch.id);
-      }
-    }
-
+    // Supabase Auth is the ONLY authentication source of truth.
+    // Legacy plaintext passwords in public.students are NEVER accepted to bypass Supabase Auth.
     if (!authSession) {
       return res.status(401).json({ error: 'Invalid Login ID / Email or Password.' });
     }
@@ -288,18 +231,17 @@ async function handleStudentLogin(req, res) {
           password: null,
           status: 'Active'
         }])
-        .select('id, auth_id, intern_number, password')
+        .select('id, auth_id, intern_number')
         .maybeSingle();
       if (insertedStudent) studentMatch = insertedStudent;
     }
 
-    // Ensure auth_id & intern_number are synced & clear any remaining plaintext password
-    if (studentMatch && (!studentMatch.auth_id || studentMatch.password || (!studentMatch.intern_number && fallbackReg?.intern_number))) {
+    // Ensure auth_id & intern_number are synced
+    if (studentMatch && (!studentMatch.auth_id || (!studentMatch.intern_number && fallbackReg?.intern_number))) {
       await supabaseAdmin
         .from('students')
         .update({
           auth_id: authSession.user.id,
-          password: null,
           ...(!studentMatch.intern_number && fallbackReg?.intern_number
             ? { intern_number: fallbackReg.intern_number }
             : {})

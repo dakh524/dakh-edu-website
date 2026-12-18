@@ -111,12 +111,11 @@ export default async function handler(req, res) {
 
     const duration = targetReg?.internship_duration || (targetReg?.start_date && targetReg?.end_date ? `${targetReg.start_date} to ${targetReg.end_date}` : '30 Days');
 
-    // Check students table for intern number, selected project, and existing password
+    // Check students table for intern number & selected project ONLY (never copy or overwrite passwords on resend!)
     let studentInternNumber = targetReg?.intern_number || outboxJob?.payload?.internNumber || null;
-    let studentPassword = outboxJob?.payload?.password || null;
     let studentProjectTitle = projectTitle || outboxJob?.payload?.projectTitle || null;
     try {
-      let sq = supabaseAdmin.from('students').select('intern_number, password, selected_project');
+      let sq = supabaseAdmin.from('students').select('intern_number, selected_project');
       if (finalRegId) {
         sq = sq.eq('registration_id', finalRegId);
       } else if (finalEmail) {
@@ -125,7 +124,6 @@ export default async function handler(req, res) {
       const { data: sMatch } = await sq.order('created_at', { ascending: false }).limit(1).maybeSingle();
       if (sMatch) {
         if (sMatch.intern_number) studentInternNumber = sMatch.intern_number;
-        if (sMatch.password) studentPassword = sMatch.password;
         if (!studentProjectTitle && sMatch.selected_project) studentProjectTitle = sMatch.selected_project;
       }
     } catch (e) {
@@ -140,7 +138,7 @@ export default async function handler(req, res) {
       planPrice: targetReg?.plan_price || outboxJob?.payload?.planPrice || 'Free',
       utrNumber: targetReg?.utr_number || outboxJob?.payload?.utrNumber || 'PENDING',
       internNumber: internNumber || studentInternNumber || 'DES/INT/2026/001',
-      password: studentPassword || null,
+      password: null,
       college: college || targetReg?.college || outboxJob?.payload?.college || '',
       department: department || targetReg?.department || outboxJob?.payload?.department || '',
       mode: mode || targetReg?.mode || outboxJob?.payload?.mode || 'Online',

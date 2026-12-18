@@ -1,0 +1,22 @@
+# Exclude independent mobile app & legacy sub-folders from Vercel website deployment
+dakh-intern-app
+dakh-intern-app/**
+dakh_edu_app
+dakh_edu_backend
+sales-hub-worker
+workspace
+
+# Never upload Android signing keys, credentials, or build artifacts
+*.jks
+*.keystore
+*.p12
+*.pk8
+*.apk
+*.aab
+key.properties
+keystore.properties
+local.properties
+google-services.json
+.env
+.env.*
+!.env.example

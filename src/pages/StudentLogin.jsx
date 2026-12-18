@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import { useNavigate } from 'react-router-dom';
-import { Lock, Mail, ArrowRight, Loader2, UserCircle, GraduationCap, Sparkles } from 'lucide-react';
+import { Lock, Mail, ArrowRight, Loader2, GraduationCap, Sparkles } from 'lucide-react';
 import { motion } from 'framer-motion';
 import PageTransition from '../components/PageTransition';
 
@@ -12,24 +12,80 @@ const StudentLogin = () => {
   const [error, setError] = useState(null);
   const [isResetMode, setIsResetMode] = useState(false);
   const [resetSent, setResetSent] = useState(false);
+  const [isRecoverySetPassword, setIsRecoverySetPassword] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.location.hash.includes('type=recovery') ||
+      window.location.search.includes('type=recovery')
+    );
+  });
+  const [newRecoveryPassword, setNewRecoveryPassword] = useState('');
+  const [confirmRecoveryPassword, setConfirmRecoveryPassword] = useState('');
+  const [recoveryUpdated, setRecoveryUpdated] = useState(false);
   const navigate = useNavigate();
 
-  // Listen for Supabase Auth session (Magic-link, Password Recovery, or active JWT)
+  // Listen for Supabase Auth session (Password Recovery link vs active JWT)
   useEffect(() => {
+    const hashHasRecovery =
+      typeof window !== 'undefined' &&
+      (window.location.hash.includes('type=recovery') ||
+        window.location.search.includes('type=recovery'));
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsRecoverySetPassword(true);
+      }
+    });
+
     supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session?.user) {
+      if (session?.user && !hashHasRecovery) {
         supabase.from('students')
           .select('status, end_date')
           .eq('auth_id', session.user.id)
           .single()
           .then(({ data: studentData, error: studentError }) => {
             if (!studentError && studentData && studentData.status !== 'Suspended') {
-              navigate('/student/dashboard');
+              const expired = studentData.end_date && new Date() > new Date(studentData.end_date);
+              if (!expired) {
+                navigate('/student/dashboard');
+              }
             }
           });
       }
     });
+
+    return () => {
+      authListener?.subscription?.unsubscribe();
+    };
   }, [navigate]);
+
+  const handleCompleteRecoveryPassword = async (e) => {
+    e.preventDefault();
+    setError(null);
+    if (newRecoveryPassword.length < 8) {
+      setError('Password must be at least 8 characters long.');
+      return;
+    }
+    if (newRecoveryPassword !== confirmRecoveryPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const { error: updErr } = await supabase.auth.updateUser({ password: newRecoveryPassword });
+      if (updErr) throw updErr;
+      setRecoveryUpdated(true);
+      setNewRecoveryPassword('');
+      setConfirmRecoveryPassword('');
+      setTimeout(() => {
+        navigate('/student/dashboard');
+      }, 1200);
+    } catch (err) {
+      setError(err.message || 'Unable to set new password. Please request a fresh link.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handlePasswordReset = async (e) => {
     e.preventDefault();
@@ -127,6 +183,114 @@ const StudentLogin = () => {
               </motion.div>
             )}
 
+            {isRecoverySetPassword ? (
+              <motion.form
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                onSubmit={handleCompleteRecoveryPassword}
+                className="space-y-5"
+              >
+                {recoveryUpdated ? (
+                  <div className="p-5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-bold text-center">
+                    Password updated successfully! Redirecting to your Student Dashboard...
+                  </div>
+                ) : (
+                  <>
+                    <div className="p-3.5 rounded-2xl bg-purple-50 border border-purple-200 text-purple-900 text-xs font-semibold">
+                      Set your own private password below. It will work on both the DAKH website and the DAKH Intern Android app.
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2 ml-1">New Password</label>
+                      <input
+                        type="password"
+                        required
+                        minLength={8}
+                        value={newRecoveryPassword}
+                        onChange={(e) => setNewRecoveryPassword(e.target.value)}
+                        className="w-full bg-slate-50 border-2 border-slate-100 text-slate-900 font-medium rounded-2xl px-4 py-4 focus:outline-none focus:ring-4 focus:ring-purple-500/10 focus:border-purple-500 transition-all"
+                        placeholder="Minimum 8 characters"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2 ml-1">Confirm New Password</label>
+                      <input
+                        type="password"
+                        required
+                        minLength={8}
+                        value={confirmRecoveryPassword}
+                        onChange={(e) => setConfirmRecoveryPassword(e.target.value)}
+                        className="w-full bg-slate-50 border-2 border-slate-100 text-slate-900 font-medium rounded-2xl px-4 py-4 focus:outline-none focus:ring-4 focus:ring-purple-500/10 focus:border-purple-500 transition-all"
+                        placeholder="Re-enter new password"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="w-full flex items-center justify-center gap-2 py-4 rounded-2xl bg-gradient-to-r from-purple-700 to-indigo-600 text-white font-black text-base shadow-lg hover:shadow-xl transition-all cursor-pointer disabled:opacity-50"
+                    >
+                      {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Save Password & Sign In'}
+                    </button>
+                  </>
+                )}
+              </motion.form>
+            ) : isResetMode ? (
+              <motion.form
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                onSubmit={handlePasswordReset}
+                className="space-y-5"
+              >
+                {resetSent ? (
+                  <div className="p-5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-semibold space-y-3">
+                    <div>Password setup/reset link sent to <strong>{email}</strong>. Please check your inbox (and spam folder).</div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsResetMode(false);
+                        setResetSent(false);
+                      }}
+                      className="text-xs font-extrabold text-purple-700 hover:underline cursor-pointer"
+                    >
+                      ← Back to Login
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2 ml-1">Registered Email Address</label>
+                      <div className="relative group">
+                        <Mail className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400 group-focus-within:text-purple-500 transition-colors" />
+                        <input
+                          type="email"
+                          required
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          className="w-full bg-slate-50 border-2 border-slate-100 text-slate-900 font-medium rounded-2xl pl-12 pr-4 py-4 focus:outline-none focus:ring-4 focus:ring-purple-500/10 focus:border-purple-500 transition-all"
+                          placeholder="student@example.com"
+                        />
+                      </div>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="w-full flex items-center justify-center gap-2 py-4 rounded-2xl bg-gradient-to-r from-purple-700 to-indigo-600 text-white font-black text-base shadow-lg hover:shadow-xl transition-all cursor-pointer disabled:opacity-50"
+                    >
+                      {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Send Password Setup Link'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsResetMode(false);
+                        setError(null);
+                      }}
+                      className="w-full text-center text-xs font-bold text-slate-500 hover:text-purple-700 cursor-pointer"
+                    >
+                      ← Back to Sign In
+                    </button>
+                  </>
+                )}
+              </motion.form>
+            ) : (
             <motion.form 
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -164,7 +328,20 @@ const StudentLogin = () => {
                 </div>
               </div>
 
-              <div className="pt-2">
+              <div className="flex justify-end -mt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsResetMode(true);
+                    setError(null);
+                  }}
+                  className="text-xs font-bold text-purple-700 hover:underline cursor-pointer"
+                >
+                  Forgot / Set Password?
+                </button>
+              </div>
+
+              <div className="pt-1">
                 <button
                   type="submit"
                   disabled={loading}
@@ -181,6 +358,7 @@ const StudentLogin = () => {
                 </button>
               </div>
             </motion.form>
+            )}
 
             <div className="mt-8 text-center md:text-left">
               <a href="/internship" className="text-sm font-bold text-slate-400 hover:text-purple-600 transition-colors flex items-center justify-center md:justify-start gap-1">

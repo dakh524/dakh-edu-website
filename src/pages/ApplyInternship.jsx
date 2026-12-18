@@ -362,21 +362,8 @@ const ApplyInternship = () => {
 
     setIsSubmitting(true);
     try {
-      // Generate a temporary password (e.g. random 6 chars)
-      const randomPassword = Math.random().toString(36).slice(-6) + 'Dakh@';
-      
-      // 1. Sign up to Supabase Auth
-      const { data: authData, error: authError } = await supabase.auth.signUp({
-        email: formData.email,
-        password: randomPassword,
-      });
-
-      if (authError) {
-        console.error("Auth creation failed:", authError);
-      }
-
-      // 2. Save Registration & Enqueue Acknowledgement via Server-Side Endpoint
-      //    (Server validates coupon, computes authoritative price, inserts registration & queues email)
+      // 1. Save Registration & Enqueue Acknowledgement via Server-Side Endpoint
+      //    (Auth account is provisioned ONCE server-side upon Admin approval so credentials never diverge!)
       const registrationId = crypto.randomUUID ? crypto.randomUUID() : (Math.random().toString(36).substring(2) + Date.now().toString(36));
 
       const createRes = await fetch('/api/registration-ack', {
@@ -412,21 +399,11 @@ const ApplyInternship = () => {
         alert("There was an issue saving your application: " + regError.message);
       }
 
-      // 3. Save Student Record (if auth succeeded)
-      if (authData?.user && !regError) {
-        const internNumber = `DES/INT/2026/${Math.floor(1000 + Math.random() * 9000)}`;
-        await supabase.from('students').insert([{
-          auth_id: authData.user.id,
-          registration_id: registrationId,
-          full_name: formData.fullName,
-          email: formData.email,
-          intern_number: internNumber,
-          domain: effectiveDomain
-        }]);
-        
+      // 2. Store confirmation details for the thank-you screen (official Intern ID & Auth credentials are issued on approval)
+      if (!regError) {
         setCredentials({
           email: formData.email,
-          intern_number: internNumber,
+          intern_number: 'Issued upon approval',
           registration_id: registrationId,
           payment_completed: true,
           utr_number: isFreeRegistration ? null : effectiveUtr
