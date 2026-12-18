@@ -43,49 +43,57 @@ function buildInternNumberCandidates(rawId) {
   return Array.from(set);
 }
 
+function stripInvisibleChars(val) {
+  return String(val || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+}
+
 async function resolveStudentForLogin(cleanId) {
   const selectCols = 'id, auth_id, registration_id, full_name, email, intern_number, domain, status, end_date, created_at';
 
   if (cleanId.includes('@')) {
+    const cleanEmail = stripInvisibleChars(cleanId).toLowerCase();
     const { data: rows } = await supabaseAdmin
       .from('students')
       .select(selectCols)
-      .ilike('email', cleanId.toLowerCase())
+      .ilike('email', cleanEmail)
       .order('created_at', { ascending: false })
-      .limit(5);
+      .limit(10);
     const list = rows || [];
-    const active = list.find((r) => r.status === 'Active') || list[0] || null;
-    if (active) return { student: active, fallbackReg: null };
+    const active = list.find((r) => r.status === 'Active' && r.auth_id) || list.find((r) => r.status === 'Active') || list[0] || null;
+    if (active) return { student: active, allStudents: list, fallbackReg: null };
 
     // Fallback: check Approved registration by email
     const { data: reg } = await supabaseAdmin
       .from('registrations')
       .select('id, full_name, email, intern_number, domain, internship_duration, start_date, end_date, status')
-      .ilike('email', cleanId.toLowerCase())
+      .ilike('email', cleanEmail)
       .eq('status', 'Approved')
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
-    return { student: null, fallbackReg: reg || null };
+    return { student: null, allStudents: [], fallbackReg: reg || null };
   }
 
   const candidates = buildInternNumberCandidates(cleanId);
+  const matchedStudents = [];
+  let matchedReg = null;
 
-  // 1. Direct lookup in students table across candidate formats
+  // 1. Collect all matching rows in students table across candidate formats
   for (const cand of candidates) {
     const { data: rows } = await supabaseAdmin
       .from('students')
       .select(selectCols)
       .ilike('intern_number', cand)
       .order('created_at', { ascending: false })
-      .limit(5);
-    const list = rows || [];
-    if (list.length > 0) {
-      return { student: list.find((r) => r.status === 'Active') || list[0], fallbackReg: null };
+      .limit(10);
+    for (const r of rows || []) {
+      if (!matchedStudents.some((s) => s.id === r.id)) {
+        matchedStudents.push(r);
+      }
     }
   }
 
-  // 2. Fallback: locate registration by intern_number (handles un-synced students.intern_number)
+  // 2. Also check registrations by intern_number (catches un-synced or duplicate rows)
   for (const cand of candidates) {
     const { data: reg } = await supabaseAdmin
       .from('registrations')
@@ -95,39 +103,59 @@ async function resolveStudentForLogin(cleanId) {
       .limit(1)
       .maybeSingle();
     if (reg) {
-      // Find linked student row by registration_id or email
+      matchedReg = reg;
       const { data: byReg } = await supabaseAdmin
         .from('students')
         .select(selectCols)
         .eq('registration_id', reg.id)
         .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      if (byReg) return { student: byReg, fallbackReg: reg };
+        .limit(5);
+      for (const r of byReg || []) {
+        if (!matchedStudents.some((s) => s.id === r.id)) {
+          matchedStudents.push(r);
+        }
+      }
 
       if (reg.email) {
         const { data: byEmailRows } = await supabaseAdmin
           .from('students')
           .select(selectCols)
-          .ilike('email', reg.email.trim().toLowerCase())
+          .ilike('email', stripInvisibleChars(reg.email).toLowerCase())
           .order('created_at', { ascending: false })
           .limit(5);
-        const list = byEmailRows || [];
-        if (list.length > 0) {
-          return { student: list.find((r) => r.status === 'Active') || list[0], fallbackReg: reg };
+        for (const r of byEmailRows || []) {
+          if (!matchedStudents.some((s) => s.id === r.id)) {
+            matchedStudents.push(r);
+          }
         }
       }
-      return { student: null, fallbackReg: reg.status === 'Approved' ? reg : null };
+      break;
     }
   }
 
-  return { student: null, fallbackReg: null };
+  if (matchedStudents.length > 0) {
+    const preferred =
+      matchedStudents.find((r) => r.status === 'Active' && r.auth_id) ||
+      matchedStudents.find((r) => r.status === 'Active') ||
+      matchedStudents[0];
+    return {
+      student: preferred,
+      allStudents: matchedStudents,
+      fallbackReg: matchedReg
+    };
+  }
+
+  return {
+    student: null,
+    allStudents: [],
+    fallbackReg: matchedReg && matchedReg.status === 'Approved' ? matchedReg : null
+  };
 }
 
 async function handleStudentLogin(req, res) {
   const { identifier = '', password = '' } = req.body || {};
-  const cleanId = typeof identifier === 'string' ? identifier.trim() : '';
-  const cleanPassword = typeof password === 'string' ? password.trim() : '';
+  const cleanId = stripInvisibleChars(identifier);
+  const cleanPassword = stripInvisibleChars(password);
 
   if (!cleanId || !cleanPassword) {
     return res.status(400).json({ error: 'Please enter both Login ID / Email and Password.' });
@@ -142,10 +170,10 @@ async function handleStudentLogin(req, res) {
   }
 
   try {
-    // 1. Resolve student record server-side (supports Intern ID with padding variants, registrations fallback, or Email)
-    const { student: resolvedStudent, fallbackReg } = await resolveStudentForLogin(cleanId);
+    // 1. Resolve student record server-side (supports Intern ID with padding variants, registrations fallback, duplicate rows, or Email)
+    const { student: resolvedStudent, allStudents = [], fallbackReg } = await resolveStudentForLogin(cleanId);
     let studentMatch = resolvedStudent;
-    const loginEmail = (studentMatch?.email || fallbackReg?.email || '').trim().toLowerCase();
+    const loginEmail = stripInvisibleChars(studentMatch?.email || fallbackReg?.email || '').toLowerCase();
 
     if (!loginEmail) {
       return res.status(401).json({ error: 'Invalid Login ID / Email or Password.' });
@@ -170,16 +198,20 @@ async function handleStudentLogin(req, res) {
       });
     }
 
-    // 2. Verify password using a disposable auth client (NEVER mutate supabaseAdmin singleton!)
-    const candidateAuthEmails = [loginEmail];
-    if (fallbackReg?.email) {
-      const regEmailLower = fallbackReg.email.trim().toLowerCase();
-      if (regEmailLower && !candidateAuthEmails.includes(regEmailLower)) {
-        candidateAuthEmails.push(regEmailLower);
+    // 2. Verify password exclusively against Supabase Auth across all resolved candidate emails for this intern
+    const candidateAuthEmails = [];
+    const pushEmail = (e) => {
+      const cleaned = stripInvisibleChars(e).toLowerCase();
+      if (cleaned && !candidateAuthEmails.includes(cleaned)) {
+        candidateAuthEmails.push(cleaned);
       }
-    }
+    };
+    pushEmail(loginEmail);
+    for (const s of allStudents) pushEmail(s.email);
+    if (fallbackReg?.email) pushEmail(fallbackReg.email);
 
     let authSession = null;
+    let lastAuthError = null;
     for (const candidateEmail of candidateAuthEmails) {
       const authClient = createSupabaseAuthClient();
       const { data: signInData, error: signInErr } = await authClient.auth.signInWithPassword({
@@ -188,22 +220,37 @@ async function handleStudentLogin(req, res) {
       });
       if (!signInErr && signInData?.session) {
         authSession = signInData.session;
+        const matchedRow = allStudents.find((s) => stripInvisibleChars(s.email).toLowerCase() === candidateEmail);
+        if (matchedRow) studentMatch = matchedRow;
         break;
       }
+      lastAuthError = signInErr?.message || lastAuthError;
     }
 
-    // Fallback: if student.auth_id exists and email was updated after creation, verify against the linked Auth user's email
-    if (!authSession && studentMatch?.auth_id) {
-      const { data: linkedAuth } = await supabaseAdmin.auth.admin.getUserById(studentMatch.auth_id);
-      const linkedEmail = (linkedAuth?.user?.email || '').trim().toLowerCase();
-      if (linkedEmail && !candidateAuthEmails.includes(linkedEmail)) {
-        const linkedClient = createSupabaseAuthClient();
-        const { data: linkedSignIn, error: linkedErr } = await linkedClient.auth.signInWithPassword({
-          email: linkedEmail,
-          password: cleanPassword
-        });
-        if (!linkedErr && linkedSignIn?.session) {
-          authSession = linkedSignIn.session;
+    // Fallback: if any matched student row has an auth_id whose Auth email differs (e.g. email edited), verify against that Auth email
+    if (!authSession) {
+      const authIdsToCheck = Array.from(
+        new Set(
+          [studentMatch?.auth_id, ...allStudents.map((s) => s.auth_id)].filter(Boolean)
+        )
+      );
+      for (const aid of authIdsToCheck) {
+        const { data: linkedAuth } = await supabaseAdmin.auth.admin.getUserById(aid);
+        const linkedEmail = stripInvisibleChars(linkedAuth?.user?.email || '').toLowerCase();
+        if (linkedEmail && !candidateAuthEmails.includes(linkedEmail)) {
+          candidateAuthEmails.push(linkedEmail);
+          const linkedClient = createSupabaseAuthClient();
+          const { data: linkedSignIn, error: linkedErr } = await linkedClient.auth.signInWithPassword({
+            email: linkedEmail,
+            password: cleanPassword
+          });
+          if (!linkedErr && linkedSignIn?.session) {
+            authSession = linkedSignIn.session;
+            const matchedRow = allStudents.find((s) => s.auth_id === aid);
+            if (matchedRow) studentMatch = matchedRow;
+            break;
+          }
+          lastAuthError = linkedErr?.message || lastAuthError;
         }
       }
     }
@@ -211,6 +258,13 @@ async function handleStudentLogin(req, res) {
     // Supabase Auth is the ONLY authentication source of truth.
     // Legacy plaintext passwords in public.students are NEVER accepted to bypass Supabase Auth.
     if (!authSession) {
+      console.warn('[student_login] Auth failed', {
+        hasStudentRow: Boolean(studentMatch),
+        matchedRowsCount: allStudents.length,
+        hasFallbackReg: Boolean(fallbackReg),
+        candidateEmailCount: candidateAuthEmails.length,
+        reason: lastAuthError || 'invalid_credentials'
+      });
       return res.status(401).json({ error: 'Invalid Login ID / Email or Password.' });
     }
 

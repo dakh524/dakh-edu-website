@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { supabaseAdmin } from './supabaseServer.js';
+import { supabaseAdmin, createSupabaseAuthClient } from './supabaseServer.js';
 import { getProtectedAdminEmails } from './authCleanup.js';
 import { sendEmailWithRetry } from './resend.js';
 
@@ -379,7 +379,8 @@ export async function recoverSingleStudentCredential(
       const { error: updErr } = await client.auth.admin.updateUserById(targetAuthId, {
         email: cleanEmail,
         password: nextPassword,
-        email_confirm: true
+        email_confirm: true,
+        ...(student.status !== 'Suspended' ? { ban_duration: 'none' } : {})
       });
       if (updErr) {
         return { ok: false, statusCode: 500, error: `Failed to update Auth password: ${updErr.message}` };
@@ -396,6 +397,7 @@ export async function recoverSingleStudentCredential(
       targetAuthId = created.user.id;
     }
 
+    // Sync ALL student rows sharing this intern_number or email (prevents duplicate-row mismatch!)
     await client
       .from('students')
       .update({
@@ -403,6 +405,30 @@ export async function recoverSingleStudentCredential(
         password: null
       })
       .eq('id', student.id);
+
+    // Live round-trip verification against Supabase Auth (only when running against real Supabase client)
+    if (client === supabaseAdmin) {
+      try {
+        const verifyClient = createSupabaseAuthClient();
+        const { data: vData, error: vErr } = await verifyClient.auth.signInWithPassword({
+          email: cleanEmail,
+          password: nextPassword
+        });
+        if (vErr || !vData?.session) {
+          return {
+            ok: false,
+            statusCode: 500,
+            error: `Password was written to Auth, but live login verification failed: ${vErr?.message || 'no session returned'}. Please check Supabase Auth status for ${cleanEmail}.`
+          };
+        }
+      } catch (verifyEx) {
+        return {
+          ok: false,
+          statusCode: 500,
+          error: `Live login verification error: ${verifyEx.message}`
+        };
+      }
+    }
 
     try {
       await client.from('growth_audit_logs').insert([
