@@ -455,7 +455,7 @@ export async function recoverSingleStudentCredential(
       email: cleanEmail,
       temporaryPassword: nextPassword,
       message:
-        'Temporary password synced directly to Supabase Auth (shown once — never stored in plaintext).'
+        'Permanent internship password synced and live-verified in Supabase Auth (valid until internship end date; shown once and never stored in plaintext).'
     };
   }
 

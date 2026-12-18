@@ -616,16 +616,16 @@ const TeamStudentManager = () => {
                   }}
                   className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
                     recoveryMode === 'temp_password'
-                      ? 'bg-amber-50 border-amber-500 text-amber-950'
+                      ? 'bg-purple-50 border-purple-500 text-purple-950'
                       : 'bg-slate-50 border-slate-200 text-slate-700'
                   }`}
                 >
                   <div className="text-xs font-extrabold flex items-center gap-1.5">
-                    <RefreshCw className="w-3.5 h-3.5 text-amber-700" />
-                    Set Temporary Password
+                    <RefreshCw className="w-3.5 h-3.5 text-purple-700" />
+                    Set Permanent Password
                   </div>
                   <p className="text-[11px] text-slate-500 mt-1">
-                    Explicitly updates Supabase Auth for this student only. Shown once; never stored in DB.
+                    Valid until internship end date{recoveringStudent.end_date ? ` (${recoveringStudent.end_date})` : ''}. Synced &amp; verified directly in Supabase Auth.
                   </p>
                 </button>
               </div>
@@ -633,13 +633,13 @@ const TeamStudentManager = () => {
               {recoveryMode === 'temp_password' && (
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">
-                    Custom Temporary Password (Optional — leave blank to auto-generate)
+                    Custom Password (Optional — leave blank to auto-generate)
                   </label>
                   <input
                     type="text"
                     value={customTempPass}
                     onChange={(e) => setCustomTempPass(e.target.value)}
-                    placeholder="Leave blank for secure random credential (8+ chars)"
+                    placeholder="Leave blank for secure random password (8+ chars)"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono focus:border-purple-600 outline-none"
                   />
                 </div>
@@ -664,7 +664,7 @@ const TeamStudentManager = () => {
                         </button>
                         <a
                           href={`https://wa.me/?text=${encodeURIComponent(
-                            `Hi ${recoveringStudent.full_name},\n\nYour DAKH Student Portal login has been recovered:\nWebsite: https://www.dakhedusolutions.in/student/login\nIntern ID: ${recoveringStudent.intern_number || recoveringStudent.email}\nTemporary Password: ${recoveryOutcome.temporaryPassword}\n\nWorks on both the website and DAKH Intern Android App.`
+                            `Hi ${recoveringStudent.full_name},\n\nYour DAKH Student Portal login details (valid until your internship end date${recoveringStudent.end_date ? `: ${recoveringStudent.end_date}` : ''}):\nWebsite: https://www.dakhedusolutions.in/student/login\nIntern ID: ${recoveringStudent.intern_number || recoveringStudent.email}\nPassword: ${recoveryOutcome.temporaryPassword}\n\nWorks on both the website and DAKH Intern Android App.`
                           )}`}
                           target="_blank"
                           rel="noopener noreferrer"
@@ -708,7 +708,7 @@ const TeamStudentManager = () => {
                     ? 'Processing...'
                     : recoveryMode === 'setup_link'
                       ? 'Send Setup Email to Student'
-                      : 'Authorize & Set Temp Password'}
+                      : 'Set Permanent Password'}
                 </button>
               </div>
             </form>
