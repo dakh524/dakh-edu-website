@@ -16,7 +16,8 @@ import {
 import {
   auditStudentCredentials,
   recoverSingleStudentCredential,
-  createManualStudentAdmin
+  createManualStudentAdmin,
+  clearLegacyPlaintextPasswordsAdmin
 } from './_lib/studentCredentialService.js';
 import {
   listGrowthPartners,
@@ -705,6 +706,15 @@ export default async function handler(req, res) {
         wallet: result.wallet,
         message: result.message,
         error: result.error
+      });
+    }
+
+    if (rawBody.action === 'student_clear_legacy_plaintext') {
+      res.setHeader('Content-Type', 'application/json');
+      const result = await clearLegacyPlaintextPasswordsAdmin();
+      return res.status(result.statusCode).json({
+        success: result.ok,
+        ...result
       });
     }
 

@@ -518,3 +518,31 @@ export async function createManualStudentAdmin(
       : 'Intern record linked to existing Supabase Auth account (existing password preserved).'
   };
 }
+
+/**
+ * Safely clears stale unused plaintext `students.password` values ONLY for students
+ * who already have a linked `auth_id`. NEVER touches Supabase Auth or resets passwords.
+ */
+export async function clearLegacyPlaintextPasswordsAdmin(client = supabaseAdmin) {
+  const { data, error } = await client
+    .from('students')
+    .update({ password: null })
+    .not('auth_id', 'is', null)
+    .not('password', 'is', null)
+    .select('id');
+
+  if (error) {
+    return { ok: false, statusCode: 500, error: error.message || 'Failed to clear legacy plaintext passwords.' };
+  }
+
+  const clearedCount = Array.isArray(data) ? data.length : 0;
+  return {
+    ok: true,
+    statusCode: 200,
+    clearedCount,
+    message:
+      clearedCount > 0
+        ? `Cleared ${clearedCount} stale plaintext password value(s) from public.students. All Supabase Auth logins remain unchanged.`
+        : 'No stale plaintext passwords found on Auth-linked students.'
+  };
+}

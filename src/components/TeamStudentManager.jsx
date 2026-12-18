@@ -40,6 +40,8 @@ const TeamStudentManager = () => {
   // Read-only credential audit state (modifies ZERO records)
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditResult, setAuditResult] = useState(null);
+  const [clearingLegacy, setClearingLegacy] = useState(false);
+  const [auditNotice, setAuditNotice] = useState('');
 
   // Individual authorized recovery modal state
   const [recoveringStudent, setRecoveringStudent] = useState(null);
@@ -92,6 +94,7 @@ const TeamStudentManager = () => {
   const handleRunReadOnlyAudit = async () => {
     setAuditLoading(true);
     setError(null);
+    setAuditNotice('');
     try {
       const headers = await getAdminAuthHeaders();
       const res = await fetch('/api/issue-certificate?mode=student_credential_audit', { headers });
@@ -104,6 +107,37 @@ const TeamStudentManager = () => {
       setError(err.message || 'Audit failed.');
     } finally {
       setAuditLoading(false);
+    }
+  };
+
+  const handleClearLegacyPlaintext = async () => {
+    if (
+      !window.confirm(
+        'Clear stale unused plaintext passwords from public.students for already-synced accounts? This does NOT reset or change any student login password in Supabase Auth.'
+      )
+    ) {
+      return;
+    }
+    setClearingLegacy(true);
+    setError(null);
+    setAuditNotice('');
+    try {
+      const headers = await getAdminAuthHeaders();
+      const res = await fetch('/api/issue-certificate', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'student_clear_legacy_plaintext' })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to clear legacy plaintext values.');
+      }
+      setAuditNotice(data.message || 'Cleared stale plaintext values.');
+      await handleRunReadOnlyAudit();
+    } catch (err) {
+      setError(err.message || 'Failed to clear legacy plaintext values.');
+    } finally {
+      setClearingLegacy(false);
     }
   };
 
@@ -313,9 +347,27 @@ const TeamStudentManager = () => {
               <div className="text-lg font-black text-slate-700">{auditResult.summary.legacyPlaintextPresent}</div>
             </div>
           </div>
-          <p className="text-[11px] text-slate-600">
-            Use <strong>Recover Credentials</strong> on any individual flagged intern below to generate a secure setup link or explicitly set a one-time temporary password. No bulk password resets are performed.
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <p className="text-[11px] text-slate-600">
+              Use <strong>Recover Credentials</strong> on any individual flagged intern below. No bulk password resets are performed.
+            </p>
+            {auditResult.summary.legacyPlaintextPresent > 0 && (
+              <button
+                type="button"
+                disabled={clearingLegacy}
+                onClick={handleClearLegacyPlaintext}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                {clearingLegacy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+                Clear {auditResult.summary.legacyPlaintextPresent} Legacy Plaintext (Safe)
+              </button>
+            )}
+          </div>
+          {auditNotice && (
+            <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+              {auditNotice}
+            </div>
+          )}
         </div>
       )}
 
