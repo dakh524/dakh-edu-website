@@ -277,6 +277,29 @@ export async function computeServerRegistrationPrice({
     : Math.max(0, Math.round(Number(config.onlinePrice ?? 399) || 0));
 
   const cleanCode = String(couponCode || '').trim().toUpperCase();
+
+  // Inject seasonal Christmas Gift Coupon (SANTA349 -> ₹50 off Online 1-Month = ₹349) strictly within 30-day IST window
+  const nowMs = Date.now();
+  const xmasStartMs = new Date('2026-12-18T00:00:00+05:30').getTime();
+  const xmasEndMs = new Date('2027-01-17T00:00:00+05:30').getTime();
+  const serverCoupons = Array.isArray(config.coupons) ? [...config.coupons] : [];
+  if (
+    nowMs >= xmasStartMs &&
+    nowMs < xmasEndMs &&
+    !isOffline &&
+    !serverCoupons.some((c) => String(c?.code || '').trim().toUpperCase() === 'SANTA349')
+  ) {
+    serverCoupons.push({
+      code: 'SANTA349',
+      discountType: 'flat',
+      discountValue: 50,
+      domain: 'All',
+      sendCredentials: true,
+      validUntil: '2027-01-16',
+      active: true
+    });
+  }
+
   let usedCount = 0;
   if (cleanCode) {
     try {
@@ -293,7 +316,7 @@ export async function computeServerRegistrationPrice({
     ...evaluateCouponOnServer({
       basePrice,
       couponCode: cleanCode,
-      coupons: config.coupons || [],
+      coupons: serverCoupons,
       selectedDomain,
       usedCount
     })

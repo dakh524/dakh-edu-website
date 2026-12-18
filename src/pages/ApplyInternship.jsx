@@ -56,9 +56,10 @@ const ApplyInternship = () => {
   const isOffline = mode === 'Offline';
 
   // Live Admin-configurable Pricing & Coupon Codes
+  const initialCouponParam = (searchParams.get('coupon') || '').trim().toUpperCase();
   const [pricingConfig, setPricingConfig] = useState(DEFAULT_PRICING_CONFIG);
-  const [couponInput, setCouponInput] = useState('');
-  const [appliedCouponCode, setAppliedCouponCode] = useState('');
+  const [couponInput, setCouponInput] = useState(initialCouponParam);
+  const [appliedCouponCode, setAppliedCouponCode] = useState(initialCouponParam);
   const [couponError, setCouponError] = useState('');
 
   useEffect(() => {

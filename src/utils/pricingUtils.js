@@ -1,4 +1,32 @@
 import { supabase } from '../lib/supabase';
+import {
+  isChristmasThemeActive,
+  CHRISTMAS_GIFT_COUPON_CODE,
+  CHRISTMAS_GIFT_DISCOUNT_AMOUNT,
+  CHRISTMAS_GIFT_VALID_UNTIL
+} from '../config/seasonalTheme';
+
+function withSeasonalGiftCoupon(coupons = []) {
+  const list = Array.isArray(coupons) ? [...coupons] : [];
+  if (!isChristmasThemeActive()) return list;
+  const alreadyPresent = list.some(
+    (c) => String(c?.code || '').trim().toUpperCase() === CHRISTMAS_GIFT_COUPON_CODE
+  );
+  if (!alreadyPresent) {
+    list.push({
+      code: CHRISTMAS_GIFT_COUPON_CODE,
+      discountType: 'flat',
+      discountValue: CHRISTMAS_GIFT_DISCOUNT_AMOUNT,
+      domain: 'All',
+      modeOnly: 'Online',
+      sendCredentials: true,
+      validUntil: CHRISTMAS_GIFT_VALID_UNTIL,
+      active: true,
+      description: 'Christmas Gift Offer — Online 1-Month Internship at ₹349'
+    });
+  }
+  return list;
+}
 
 export const PRICING_CONFIG_AUDIENCE = 'SYSTEM_PRICING_CONFIG';
 export const PRICING_CONFIG_KEY = 'pricing_coupons_v1';
@@ -39,7 +67,9 @@ export async function fetchLivePricingConfig() {
         return {
           ...DEFAULT_PRICING_CONFIG,
           ...data.config,
-          coupons: Array.isArray(data.config.coupons) ? data.config.coupons : DEFAULT_PRICING_CONFIG.coupons
+          coupons: withSeasonalGiftCoupon(
+            Array.isArray(data.config.coupons) ? data.config.coupons : DEFAULT_PRICING_CONFIG.coupons
+          )
         };
       }
     }
@@ -62,14 +92,19 @@ export async function fetchLivePricingConfig() {
       return {
         ...DEFAULT_PRICING_CONFIG,
         ...parsed,
-        coupons: Array.isArray(parsed.coupons) ? parsed.coupons : DEFAULT_PRICING_CONFIG.coupons
+        coupons: withSeasonalGiftCoupon(
+          Array.isArray(parsed.coupons) ? parsed.coupons : DEFAULT_PRICING_CONFIG.coupons
+        )
       };
     }
   } catch {
     // Fallback to default
   }
 
-  return DEFAULT_PRICING_CONFIG;
+  return {
+    ...DEFAULT_PRICING_CONFIG,
+    coupons: withSeasonalGiftCoupon(DEFAULT_PRICING_CONFIG.coupons)
+  };
 }
 
 /**

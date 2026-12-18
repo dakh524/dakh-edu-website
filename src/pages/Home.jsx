@@ -36,15 +36,6 @@ const COLLEGES = [
   { name: "BITS Pilani", region: "North India", logo: "https://www.google.com/s2/favicons?domain=bits-pilani.ac.in&sz=128" }
 ];
 
-const SPARKLES = [
-  { top: '15%', left: '20%', delay: 0 },
-  { top: '25%', right: '15%', delay: 0.5 },
-  { top: '65%', left: '10%', delay: 1 },
-  { top: '75%', right: '25%', delay: 1.5 },
-  { top: '45%', left: '80%', delay: 2 },
-  { top: '85%', left: '40%', delay: 2.5 },
-];
-
 const CollegeLogo = ({ college }) => {
   const [error, setError] = useState(false);
   const initials = college.name
@@ -71,6 +62,12 @@ const CollegeLogo = ({ college }) => {
 };
 
 import { DEFAULT_PRICING_CONFIG, fetchLivePricingConfig } from '../utils/pricingUtils';
+import { isChristmasThemeActive } from '../config/seasonalTheme';
+import {
+  ChristmasHeroScene,
+  ChristmasMobileGiftButton,
+  ChristmasGiftModal
+} from '../components/ChristmasHeroTheme';
 
 const DEFAULT_AD_PUBLISHED_AT = '2026-12-04T12:15:00.000Z';
 const DEFAULT_ADVERTISEMENT = {
@@ -82,6 +79,17 @@ const Home = () => {
   const [wordIndex, setWordIndex] = useState(0);
   const [advertisement, setAdvertisement] = useState(DEFAULT_ADVERTISEMENT);
   const [liveOnlinePrice, setLiveOnlinePrice] = useState(DEFAULT_PRICING_CONFIG.onlinePrice);
+  const [christmasActive, setChristmasActive] = useState(() => isChristmasThemeActive());
+  const [giftModalOpen, setGiftModalOpen] = useState(false);
+
+  // Automatic real-time expiration check (restores original homepage without manual redeploy)
+  useEffect(() => {
+    const checkTimer = setInterval(() => {
+      const active = isChristmasThemeActive();
+      setChristmasActive((prev) => (prev === active ? prev : active));
+    }, 60_000);
+    return () => clearInterval(checkTimer);
+  }, []);
 
   useEffect(() => {
     fetchLivePricingConfig().then((cfg) => {
@@ -116,50 +124,56 @@ const Home = () => {
 
 
 
-      <section className="relative min-h-[100svh] flex items-center justify-center pt-20 pb-16 px-6 lg:px-8 overflow-hidden bg-white border-b border-gray-200">
-        {/* Background Video with Premium Overlay */}
-        <div className="absolute inset-0 z-0 bg-white">
-          <video 
-            autoPlay 
-            loop 
-            muted 
-            playsInline 
-            className="w-full h-full object-cover opacity-40"
-          >
-            <source src="/hero-bg.mp4" type="video/mp4" />
-          </video>
-          {/* Light gradient overlays to blend into the white page beautifully */}
-          <div className="absolute inset-0 bg-gradient-to-b from-white/60 via-white/20 to-white"></div>
-        </div>
+      <section className="relative min-h-[100svh] flex items-center justify-center pt-20 pb-16 px-6 lg:px-8 overflow-x-clip overflow-y-hidden bg-white border-b border-gray-200">
+        {christmasActive ? (
+          <ChristmasHeroScene onOpenGift={() => setGiftModalOpen(true)} />
+        ) : (
+          <>
+            {/* Background Video with Premium Overlay */}
+            <div className="absolute inset-0 z-0 bg-white">
+              <video 
+                autoPlay 
+                loop 
+                muted 
+                playsInline 
+                className="w-full h-full object-cover opacity-40"
+              >
+                <source src="/hero-bg.mp4" type="video/mp4" />
+              </video>
+              {/* Light gradient overlays to blend into the white page beautifully */}
+              <div className="absolute inset-0 bg-gradient-to-b from-white/60 via-white/20 to-white"></div>
+            </div>
 
-        {/* Background Meshes & Orbs */}
-        <div className="absolute inset-0 w-full h-full pointer-events-none z-0">
-          <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-[var(--color-brand-primary)] rounded-full blur-[150px] opacity-40 hero-mesh-1"></div>
-          <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-[var(--color-brand-secondary)] rounded-full blur-[150px] opacity-40 hero-mesh-2"></div>
-          
-          {/* Floating Shapes */}
-          <div className="absolute top-[20%] right-[15%] w-24 h-24 border-2 border-[var(--color-brand-primary)] rounded-full hero-float-a opacity-20"></div>
-          <div className="absolute bottom-[30%] left-[10%] w-16 h-16 border-2 border-[var(--color-brand-secondary)] rounded-full hero-float-b opacity-30"></div>
-          <div className="absolute top-[40%] left-[20%] w-3 h-3 bg-[var(--color-brand-primary)] rounded-full hero-float-c opacity-60"></div>
-        </div>
+            {/* Background Meshes & Orbs */}
+            <div className="absolute inset-0 w-full h-full pointer-events-none z-0">
+              <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-[var(--color-brand-primary)] rounded-full blur-[150px] opacity-40 hero-mesh-1"></div>
+              <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-[var(--color-brand-secondary)] rounded-full blur-[150px] opacity-40 hero-mesh-2"></div>
+              
+              {/* Floating Shapes */}
+              <div className="absolute top-[20%] right-[15%] w-24 h-24 border-2 border-[var(--color-brand-primary)] rounded-full hero-float-a opacity-20"></div>
+              <div className="absolute bottom-[30%] left-[10%] w-16 h-16 border-2 border-[var(--color-brand-secondary)] rounded-full hero-float-b opacity-30"></div>
+              <div className="absolute top-[40%] left-[20%] w-3 h-3 bg-[var(--color-brand-primary)] rounded-full hero-float-c opacity-60"></div>
+            </div>
 
-        {/* Sparkles (Animation 1) */}
-        <div className="absolute inset-0 pointer-events-none overflow-hidden z-0">
-          <span className="absolute top-[20%] left-[25%] text-[var(--color-brand-secondary)] text-xl sparkle-1">✦</span>
-          <span className="absolute top-[35%] right-[20%] text-[var(--color-brand-primary)] text-sm sparkle-2">✦</span>
-          <span className="absolute bottom-[30%] left-[30%] text-[var(--color-brand-energy)] text-lg sparkle-3">✦</span>
-          <span className="absolute top-[15%] right-[35%] text-[var(--color-brand-secondary)] text-2xl sparkle-4">✦</span>
-          <span className="absolute bottom-[20%] right-[25%] text-[var(--color-brand-primary)] text-sm sparkle-5">✦</span>
-          <span className="absolute top-[50%] left-[10%] text-purple-300 text-[10px] sparkle-6">●</span>
-          <span className="absolute bottom-[40%] right-[10%] text-purple-300 text-[10px] sparkle-2">●</span>
-        </div>
+            {/* Sparkles (Animation 1) */}
+            <div className="absolute inset-0 pointer-events-none overflow-hidden z-0">
+              <span className="absolute top-[20%] left-[25%] text-[var(--color-brand-secondary)] text-xl sparkle-1">✦</span>
+              <span className="absolute top-[35%] right-[20%] text-[var(--color-brand-primary)] text-sm sparkle-2">✦</span>
+              <span className="absolute bottom-[30%] left-[30%] text-[var(--color-brand-energy)] text-lg sparkle-3">✦</span>
+              <span className="absolute top-[15%] right-[35%] text-[var(--color-brand-secondary)] text-2xl sparkle-4">✦</span>
+              <span className="absolute bottom-[20%] right-[25%] text-[var(--color-brand-primary)] text-sm sparkle-5">✦</span>
+              <span className="absolute top-[50%] left-[10%] text-purple-300 text-[10px] sparkle-6">●</span>
+              <span className="absolute bottom-[40%] right-[10%] text-purple-300 text-[10px] sparkle-2">●</span>
+            </div>
+          </>
+        )}
 
-        <div className="max-w-5xl mx-auto w-full relative z-10 text-center flex flex-col items-center justify-center">
+        <div className={`${christmasActive ? 'max-w-xl lg:max-w-2xl xl:max-w-3xl pointer-events-none' : 'max-w-5xl'} mx-auto w-full relative z-10 text-center flex flex-col items-center justify-center`}>
           <motion.div 
             initial={{ opacity: 0, y: 30 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.7 }}
-            className="text-center w-full flex flex-col items-center"
+            className="text-center w-full flex flex-col items-center pointer-events-auto"
           >
             <div className="inline-flex w-fit mx-auto items-center gap-2 bg-black/5 border border-black/10 rounded-full px-4 py-2 shadow-sm mb-6 backdrop-blur-md">
               <span className="w-2 h-2 bg-[var(--color-brand-secondary)] rounded-full animate-pulse"></span>
@@ -167,7 +181,7 @@ const Home = () => {
             </div>
 
             <div className="mb-8 w-full">
-              <h1 className="text-5xl sm:text-7xl md:text-8xl lg:text-9xl font-black text-gray-900 leading-none tracking-tight mb-6 relative z-10">
+              <h1 className={`${christmasActive ? 'text-5xl sm:text-6xl md:text-7xl lg:text-[4.75rem] xl:text-8xl' : 'text-5xl sm:text-7xl md:text-8xl lg:text-9xl'} font-black text-gray-900 leading-none tracking-tight mb-6 relative z-10`}>
                 <div className="flex flex-col items-center justify-center gap-y-0 sm:gap-y-1">
                   <span className="block leading-none">We Build</span>
                   <span className="text-[var(--color-brand-primary)] relative inline-flex justify-center items-center h-[1em] w-full leading-none">
@@ -192,16 +206,16 @@ const Home = () => {
             </div>
             
             {/* Quick Stats Blocks */}
-            <div className="flex flex-col sm:flex-row gap-4 justify-center w-full max-w-3xl mx-auto mb-10">
-              <div className="flex-1 py-4 bg-white/60 border border-[rgba(147,51,234,0.2)] rounded-2xl shadow-sm hover:border-[var(--color-brand-primary)] hover:bg-white transition-all duration-300 text-center backdrop-blur-sm">
+            <div className={`flex flex-col sm:flex-row gap-3 sm:gap-4 justify-center w-full ${christmasActive ? 'max-w-xl' : 'max-w-3xl'} mx-auto mb-8 sm:mb-10`}>
+              <div className={`flex-1 py-4 ${christmasActive ? 'bg-white/90 shadow-md' : 'bg-white/60 shadow-sm'} border border-[rgba(147,51,234,0.2)] rounded-2xl hover:border-[var(--color-brand-primary)] hover:bg-white transition-all duration-300 text-center backdrop-blur-sm`}>
                 <div className="text-2xl sm:text-3xl font-black text-[var(--color-brand-primary)]">500+</div>
                 <div className="text-xs sm:text-sm text-gray-500 font-semibold uppercase tracking-wider mt-1">Students</div>
               </div>
-              <div className="flex-1 py-4 bg-white/60 border border-[rgba(250,204,21,0.3)] rounded-2xl shadow-sm hover:border-[var(--color-brand-secondary)] hover:bg-white transition-all duration-300 text-center backdrop-blur-sm">
+              <div className={`flex-1 py-4 ${christmasActive ? 'bg-white/90 shadow-md' : 'bg-white/60 shadow-sm'} border border-[rgba(250,204,21,0.3)] rounded-2xl hover:border-[var(--color-brand-secondary)] hover:bg-white transition-all duration-300 text-center backdrop-blur-sm`}>
                 <div className="text-2xl sm:text-3xl font-black text-[var(--color-brand-secondary)]">10+</div>
                 <div className="text-xs sm:text-sm text-gray-500 font-semibold uppercase tracking-wider mt-1">Domains</div>
               </div>
-              <div className="flex-1 py-4 bg-white/60 border border-[rgba(147,51,234,0.2)] rounded-2xl shadow-sm hover:border-[var(--color-brand-primary)] hover:bg-white transition-all duration-300 text-center backdrop-blur-sm">
+              <div className={`flex-1 py-4 ${christmasActive ? 'bg-white/90 shadow-md' : 'bg-white/60 shadow-sm'} border border-[rgba(147,51,234,0.2)] rounded-2xl hover:border-[var(--color-brand-primary)] hover:bg-white transition-all duration-300 text-center backdrop-blur-sm`}>
                 <div className="text-2xl sm:text-3xl font-black text-[var(--color-brand-primary)]">20+</div>
                 <div className="text-xs sm:text-sm text-gray-500 font-semibold uppercase tracking-wider mt-1">Projects</div>
               </div>
@@ -217,13 +231,26 @@ const Home = () => {
                 </a>
               </MagneticButton>
               <MagneticButton>
-                <a href="/internship" className="group inline-flex items-center justify-center gap-3 w-full sm:w-auto px-8 py-4 border border-gray-300 bg-white/50 text-gray-700 rounded-full font-bold hover:bg-white hover:text-gray-900 transition-all duration-300 text-lg block shadow-sm">
+                <a href="/internship" className={`group inline-flex items-center justify-center gap-3 w-full sm:w-auto px-8 py-4 border border-gray-300 ${christmasActive ? 'bg-white/90 text-gray-800' : 'bg-white/50 text-gray-700'} rounded-full font-bold hover:bg-white hover:text-gray-900 transition-all duration-300 text-lg block shadow-sm`}>
                   Join Internship
                 </a>
               </MagneticButton>
             </div>
+
+            {/* Mobile/Tablet Gift Reveal Button */}
+            {christmasActive && (
+              <ChristmasMobileGiftButton onOpenGift={() => setGiftModalOpen(true)} />
+            )}
           </motion.div>
         </div>
+
+        {/* Interactive Gift Reveal Modal (triggered ONLY on user click) */}
+        {christmasActive && (
+          <ChristmasGiftModal
+            isOpen={giftModalOpen}
+            onClose={() => setGiftModalOpen(false)}
+          />
+        )}
       </section>
 
       {/* 2. Trusted By Marquee (Wyntrix Style) */}
