@@ -11,6 +11,72 @@ import { generateCertificatePdf } from './certificatePdfGenerator.js';
 import { toKolkataYMD } from './certificateUtils.js';
 
 /**
+ * Reliably ensures a Supabase Auth user exists for a student with the exact emailed password
+ * and confirmed email. Paginates listUsers if the account already exists, checks every error,
+ * and never silently sends an email for an un-provisioned or mismatched Auth account.
+ */
+async function syncStudentAuthAccount({ email, password, existingAuthId = null }) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail || !password) {
+    throw new Error('Cannot provision student Auth account without email and password.');
+  }
+
+  // 1. If we already have an auth_id, try updating it and verify no error was returned
+  if (existingAuthId) {
+    const { data: updData, error: updErr } = await supabaseAdmin.auth.admin.updateUserById(
+      existingAuthId,
+      {
+        email: cleanEmail,
+        password,
+        email_confirm: true
+      }
+    );
+    if (!updErr && updData?.user?.id) {
+      return updData.user.id;
+    }
+    console.warn(`[outboxProcessor] Existing auth_id ${existingAuthId} update failed (${updErr?.message}); falling back to create/lookup.`);
+  }
+
+  // 2. Try creating a fresh Auth user
+  const { data: createdAuth, error: createErr } = await supabaseAdmin.auth.admin.createUser({
+    email: cleanEmail,
+    password,
+    email_confirm: true
+  });
+  if (!createErr && createdAuth?.user?.id) {
+    return createdAuth.user.id;
+  }
+
+  // 3. Account likely already exists by email — paginate listUsers cleanly to locate & update password
+  for (let page = 1; page <= 10; page++) {
+    const { data: listData, error: listErr } = await supabaseAdmin.auth.admin.listUsers({
+      page,
+      perPage: 1000
+    });
+    if (listErr) break;
+    const users = listData?.users || [];
+    const existingAuth = users.find((u) => (u.email || '').trim().toLowerCase() === cleanEmail);
+    if (existingAuth?.id) {
+      const { data: syncData, error: syncErr } = await supabaseAdmin.auth.admin.updateUserById(
+        existingAuth.id,
+        {
+          email: cleanEmail,
+          password,
+          email_confirm: true
+        }
+      );
+      if (syncErr || !syncData?.user?.id) {
+        throw new Error(`Failed to sync password for existing Auth user ${cleanEmail}: ${syncErr?.message || 'unknown error'}`);
+      }
+      return syncData.user.id;
+    }
+    if (users.length < 1000) break;
+  }
+
+  throw new Error(`Unable to provision or locate Supabase Auth user for ${cleanEmail}: ${createErr?.message || 'unknown error'}`);
+}
+
+/**
  * Determine whether Portal Login Credentials should be sent for a registration
  * based on any applied `[Coupon: CODE]` in `planName` and the Admin coupon config.
  */
@@ -171,117 +237,89 @@ export async function processOutboxJobsInternal(limit = 10) {
         let studentPassword = includeCredentials ? (payload.password || payload.tempPassword) : null;
 
         if (includeCredentials) {
+          let sData = null;
           try {
-            let sQuery = supabaseAdmin.from('students').select('*');
             if (job.registration_id) {
-              sQuery = sQuery.eq('registration_id', job.registration_id);
-            } else if (payload.email) {
-              sQuery = sQuery.ilike('email', payload.email.trim());
+              const { data } = await supabaseAdmin
+                .from('students')
+                .select('*')
+                .eq('registration_id', job.registration_id)
+                .order('created_at', { ascending: false })
+                .limit(1)
+                .maybeSingle();
+              if (data) sData = data;
             }
-            const { data: sData } = await sQuery.order('created_at', { ascending: false }).limit(1).maybeSingle();
-
-            if (sData) {
-              if (sData.intern_number) internNumber = sData.intern_number;
-              if (sData.password) {
-                studentPassword = sData.password;
-              } else {
-                // Generate temporary password, sync to Supabase Auth, and avoid storing plaintext in students.password
-                studentPassword = `Dakh@${Math.floor(1000 + Math.random() * 9000)}abc`;
-              }
-
-              // Sync student's Supabase Auth user & link auth_id cleanly
-              try {
-                let targetAuthId = sData.auth_id || null;
-                if (targetAuthId) {
-                  await supabaseAdmin.auth.admin.updateUserById(targetAuthId, {
-                    password: studentPassword,
-                    email_confirm: true
-                  });
-                } else if (payload.email) {
-                  const { data: createdAuth, error: createErr } = await supabaseAdmin.auth.admin.createUser({
-                    email: payload.email.trim().toLowerCase(),
-                    password: studentPassword,
-                    email_confirm: true
-                  });
-                  if (!createErr && createdAuth?.user?.id) {
-                    targetAuthId = createdAuth.user.id;
-                  } else {
-                    const { data: listData } = await supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 1000 });
-                    const existingAuth = (listData?.users || []).find(
-                      (u) => u.email?.toLowerCase() === payload.email.trim().toLowerCase()
-                    );
-                    if (existingAuth?.id) {
-                      targetAuthId = existingAuth.id;
-                      await supabaseAdmin.auth.admin.updateUserById(targetAuthId, {
-                        password: studentPassword,
-                        email_confirm: true
-                      });
-                    }
-                  }
-                }
-                if (targetAuthId) {
-                  await supabaseAdmin
-                    .from('students')
-                    .update({ auth_id: targetAuthId, password: null })
-                    .eq('id', sData.id);
-                }
-              } catch (syncErr) {
-                console.warn('Auth sync warning:', syncErr.message);
-              }
-            } else {
-              // Student record does not exist yet; auto-provision Supabase Auth + student row (no plaintext password stored)
-              studentPassword = studentPassword || `Dakh@${Math.floor(1000 + Math.random() * 9000)}abc`;
-              let newAuthId = null;
-              try {
-                if (payload.email) {
-                  const { data: createdAuth, error: createErr } = await supabaseAdmin.auth.admin.createUser({
-                    email: payload.email.trim().toLowerCase(),
-                    password: studentPassword,
-                    email_confirm: true
-                  });
-                  if (!createErr && createdAuth?.user?.id) {
-                    newAuthId = createdAuth.user.id;
-                  } else {
-                    const { data: listData } = await supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 1000 });
-                    const existingAuth = (listData?.users || []).find(
-                      (u) => u.email?.toLowerCase() === payload.email.trim().toLowerCase()
-                    );
-                    if (existingAuth?.id) {
-                      newAuthId = existingAuth.id;
-                      await supabaseAdmin.auth.admin.updateUserById(newAuthId, {
-                        password: studentPassword,
-                        email_confirm: true
-                      });
-                    }
-                  }
-                }
-              } catch (authProvisionErr) {
-                console.warn('Auth provision warning:', authProvisionErr.message);
-              }
-              try {
-                await supabaseAdmin.from('students').insert([{
-                  auth_id: newAuthId,
-                  registration_id: job.registration_id || null,
-                  full_name: payload.fullName || 'Student',
-                  email: payload.email,
-                  intern_number: internNumber,
-                  domain: payload.domain,
-                  duration: payload.internshipDuration,
-                  start_date: payload.startDate || null,
-                  end_date: payload.endDate || null,
-                  password: null,
-                  status: 'Active'
-                }]);
-              } catch (insErr) {
-                console.warn('Auto provision student error:', insErr.message);
-              }
+            if (!sData && internNumber) {
+              const { data } = await supabaseAdmin
+                .from('students')
+                .select('*')
+                .ilike('intern_number', internNumber.trim())
+                .order('created_at', { ascending: false })
+                .limit(1)
+                .maybeSingle();
+              if (data) sData = data;
+            }
+            if (!sData && payload.email) {
+              const { data } = await supabaseAdmin
+                .from('students')
+                .select('*')
+                .ilike('email', payload.email.trim())
+                .order('created_at', { ascending: false })
+                .limit(1)
+                .maybeSingle();
+              if (data) sData = data;
             }
           } catch (sErr) {
             console.warn('Student record lookup error:', sErr.message);
           }
 
-          if (!studentPassword) {
-            studentPassword = `Dakh@${Math.floor(1000 + Math.random() * 9000)}abc`;
+          if (sData?.intern_number && !internNumber) {
+            internNumber = sData.intern_number;
+          }
+
+          // Preserve provided/existing password if present, otherwise generate a fresh temporary password
+          studentPassword =
+            sData?.password ||
+            studentPassword ||
+            `Dakh@${Math.floor(1000 + Math.random() * 9000)}abc`;
+
+          // Guarantee Supabase Auth account is created/updated with the EXACT password before emailing!
+          const authEmail = (payload.email || sData?.email || '').trim().toLowerCase();
+          const syncedAuthId = await syncStudentAuthAccount({
+            email: authEmail,
+            password: studentPassword,
+            existingAuthId: sData?.auth_id || null
+          });
+
+          if (sData) {
+            await supabaseAdmin
+              .from('students')
+              .update({
+                auth_id: syncedAuthId,
+                registration_id: sData.registration_id || job.registration_id || null,
+                intern_number: internNumber || sData.intern_number || null,
+                email: authEmail || sData.email,
+                password: null,
+                status: sData.status === 'Suspended' ? 'Suspended' : 'Active'
+              })
+              .eq('id', sData.id);
+          } else {
+            const { error: insErr } = await supabaseAdmin.from('students').insert([{
+              auth_id: syncedAuthId,
+              registration_id: job.registration_id || null,
+              full_name: payload.fullName || 'Student',
+              email: authEmail,
+              intern_number: internNumber,
+              domain: payload.domain,
+              duration: payload.internshipDuration,
+              start_date: payload.startDate || null,
+              end_date: payload.endDate || null,
+              password: null,
+              status: 'Active'
+            }]);
+            if (insErr) {
+              console.warn('Auto provision student warning:', insErr.message);
+            }
           }
         }
 

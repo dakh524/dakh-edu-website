@@ -171,25 +171,56 @@ async function handleStudentLogin(req, res) {
     }
 
     // 2. Verify password using a disposable auth client (NEVER mutate supabaseAdmin singleton!)
-    const authClient = createSupabaseAuthClient();
-    let authSession = null;
-    const { data: signInData, error: signInErr } = await authClient.auth.signInWithPassword({
-      email: loginEmail,
-      password: cleanPassword
-    });
+    const candidateAuthEmails = [loginEmail];
+    if (fallbackReg?.email) {
+      const regEmailLower = fallbackReg.email.trim().toLowerCase();
+      if (regEmailLower && !candidateAuthEmails.includes(regEmailLower)) {
+        candidateAuthEmails.push(regEmailLower);
+      }
+    }
 
-    if (!signInErr && signInData?.session) {
-      authSession = signInData.session;
-    } else if (studentMatch?.password && constantTimeEqual(studentMatch.password, cleanPassword)) {
+    let authSession = null;
+    for (const candidateEmail of candidateAuthEmails) {
+      const authClient = createSupabaseAuthClient();
+      const { data: signInData, error: signInErr } = await authClient.auth.signInWithPassword({
+        email: candidateEmail,
+        password: cleanPassword
+      });
+      if (!signInErr && signInData?.session) {
+        authSession = signInData.session;
+        break;
+      }
+    }
+
+    // Fallback: if student.auth_id exists and email was updated after creation, verify against the linked Auth user's email
+    if (!authSession && studentMatch?.auth_id) {
+      const { data: linkedAuth } = await supabaseAdmin.auth.admin.getUserById(studentMatch.auth_id);
+      const linkedEmail = (linkedAuth?.user?.email || '').trim().toLowerCase();
+      if (linkedEmail && !candidateAuthEmails.includes(linkedEmail)) {
+        const linkedClient = createSupabaseAuthClient();
+        const { data: linkedSignIn, error: linkedErr } = await linkedClient.auth.signInWithPassword({
+          email: linkedEmail,
+          password: cleanPassword
+        });
+        if (!linkedErr && linkedSignIn?.session) {
+          authSession = linkedSignIn.session;
+        }
+      }
+    }
+
+    if (!authSession && studentMatch?.password && constantTimeEqual(studentMatch.password, cleanPassword)) {
       // Verified against legacy stored password — seamlessly migrate to Supabase Auth & clear plaintext!
       let targetAuthId = studentMatch.auth_id || null;
 
       if (targetAuthId) {
-        await supabaseAdmin.auth.admin.updateUserById(targetAuthId, {
+        const { error: updErr } = await supabaseAdmin.auth.admin.updateUserById(targetAuthId, {
+          email: loginEmail,
           password: cleanPassword,
           email_confirm: true
         });
-      } else {
+        if (updErr) targetAuthId = null;
+      }
+      if (!targetAuthId) {
         const { data: createdAuth, error: createAuthErr } = await supabaseAdmin.auth.admin.createUser({
           email: loginEmail,
           password: cleanPassword,
@@ -198,17 +229,23 @@ async function handleStudentLogin(req, res) {
         if (!createAuthErr && createdAuth?.user?.id) {
           targetAuthId = createdAuth.user.id;
         } else {
-          // User may already exist in auth.users by email — locate and update password
-          const { data: listData } = await supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 1000 });
-          const existingAuth = (listData?.users || []).find(
-            (u) => u.email?.toLowerCase() === loginEmail
-          );
-          if (existingAuth?.id) {
-            targetAuthId = existingAuth.id;
-            await supabaseAdmin.auth.admin.updateUserById(targetAuthId, {
-              password: cleanPassword,
-              email_confirm: true
+          // User may already exist in auth.users by email — paginate cleanly to locate and update password
+          for (let page = 1; page <= 10 && !targetAuthId; page++) {
+            const { data: listData, error: listErr } = await supabaseAdmin.auth.admin.listUsers({
+              page,
+              perPage: 1000
             });
+            if (listErr) break;
+            const users = listData?.users || [];
+            const existingAuth = users.find((u) => u.email?.toLowerCase() === loginEmail);
+            if (existingAuth?.id) {
+              targetAuthId = existingAuth.id;
+              await supabaseAdmin.auth.admin.updateUserById(targetAuthId, {
+                password: cleanPassword,
+                email_confirm: true
+              });
+            }
+            if (users.length < 1000) break;
           }
         }
       }
