@@ -6,12 +6,6 @@ import {
   computeServerRegistrationPrice
 } from './_lib/securityUtils.js';
 import { recordReferralAttribution } from './_lib/growthHubEngine.js';
-import {
-  createRazorpayOrderForRegistration,
-  verifyAndCaptureRazorpayPayment,
-  updateRazorpayPaymentStatus,
-  handleRazorpayWebhook
-} from './_lib/razorpayService.js';
 
 /**
  * POST /api/registration-ack
@@ -51,64 +45,6 @@ export default async function handler(req, res) {
     return res.status(429).json({
       error: `Too many requests. Please try again in ${rl.retryAfterSec} seconds.`
     });
-  }
-
-  // ── 0a. Razorpay Webhook Handler (Test Mode) ────────────────────────────────
-  const razorpaySigHeader = req.headers?.['x-razorpay-signature'];
-  if (razorpaySigHeader) {
-    try {
-      const result = await handleRazorpayWebhook({
-        rawBody: typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}),
-        body: typeof req.body === 'string' ? JSON.parse(req.body) : req.body,
-        signatureHeader: razorpaySigHeader
-      });
-      return res.status(result.statusCode || 200).json({ success: result.ok, ...result });
-    } catch (err) {
-      console.error('[razorpay_webhook] Error:', err.message);
-      return res.status(500).json({ success: false, error: 'Webhook processing failed.' });
-    }
-  }
-
-  // ── 0a-2. Razorpay Order Creation (Server-calculated price, Test Mode only) ─
-  if (req.body?.action === 'razorpay_create_order') {
-    try {
-      const result = await createRazorpayOrderForRegistration(req.body);
-      return res.status(result.statusCode || 200).json({ success: result.ok, ...result });
-    } catch (err) {
-      console.error('[razorpay_create_order] Error:', err.message);
-      return res.status(500).json({ success: false, error: 'Unable to initialize Razorpay order.' });
-    }
-  }
-
-  // ── 0a-3. Razorpay Signature + Captured Status Verification ─────────────────
-  if (req.body?.action === 'razorpay_verify_payment') {
-    try {
-      const result = await verifyAndCaptureRazorpayPayment({
-        registrationId: req.body.registrationId,
-        razorpayOrderId: req.body.razorpayOrderId,
-        razorpayPaymentId: req.body.razorpayPaymentId,
-        razorpaySignature: req.body.razorpaySignature
-      });
-      return res.status(result.statusCode || 200).json({ success: result.ok, ...result });
-    } catch (err) {
-      console.error('[razorpay_verify_payment] Error:', err.message);
-      return res.status(500).json({ success: false, error: 'Payment verification failed.' });
-    }
-  }
-
-  // ── 0a-4. Razorpay Failed / Cancelled / Pending Status Update ───────────────
-  if (req.body?.action === 'razorpay_mark_status') {
-    try {
-      const result = await updateRazorpayPaymentStatus({
-        registrationId: req.body.registrationId,
-        status: req.body.status,
-        reason: req.body.reason
-      });
-      return res.status(result.statusCode || 200).json({ success: result.ok, ...result });
-    } catch (err) {
-      console.error('[razorpay_mark_status] Error:', err.message);
-      return res.status(500).json({ success: false, error: 'Could not record payment status.' });
-    }
   }
 
   // ── 0b. Server-Side Registration Creation (Never Trust Client Price/Coupons) ─
