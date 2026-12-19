@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  getRazorpayTestConfig,
+  getRazorpayConfig,
   assertTestModeDbIsolation,
   verifyRazorpaySignature,
   verifyRazorpayWebhookSignature,
@@ -137,22 +137,31 @@ function makeFakeSupabase({ initialRegistrations = [], rpcHandler = null } = {})
   return api;
 }
 
-test('getRazorpayTestConfig blocks missing credentials and live keys, allows rzp_test_*', () => {
-  const missing = getRazorpayTestConfig({});
+test('getRazorpayConfig supports Live Mode (rzp_live_*) and Test Mode (rzp_test_*), rejects missing or invalid keys', () => {
+  const missing = getRazorpayConfig({});
   assert.equal(missing.ok, false);
   assert.equal(missing.statusCode, 503);
   assert.equal(missing.code, 'RAZORPAY_NOT_CONFIGURED');
 
-  const live = getRazorpayTestConfig({
-    RAZORPAY_KEY_ID: 'rzp_live_blocked123',
+  const invalid = getRazorpayConfig({
+    RAZORPAY_KEY_ID: 'invalid_prefix_123',
     RAZORPAY_KEY_SECRET: 'secret_blocked'
   });
-  assert.equal(live.ok, false);
-  assert.equal(live.statusCode, 403);
-  assert.equal(live.code, 'LIVE_MODE_DISABLED');
+  assert.equal(invalid.ok, false);
+  assert.equal(invalid.statusCode, 400);
+  assert.equal(invalid.code, 'INVALID_KEY_PREFIX');
 
-  const ok = getRazorpayTestConfig(TEST_ENV);
+  const live = getRazorpayConfig({
+    RAZORPAY_KEY_ID: 'rzp_live_dummyLiveKey123',
+    RAZORPAY_KEY_SECRET: 'dummy_live_secret_unit_test_only'
+  });
+  assert.equal(live.ok, true);
+  assert.equal(live.mode, 'live');
+  assert.equal(live.testMode, false);
+
+  const ok = getRazorpayConfig(TEST_ENV);
   assert.equal(ok.ok, true);
+  assert.equal(ok.mode, 'test');
   assert.equal(ok.testMode, true);
   assert.equal(ok.keyId, TEST_ENV.RAZORPAY_KEY_ID);
 });
@@ -555,6 +564,54 @@ test('Automated live offer letter delivery pipeline approves once, prevents dupl
   let refCalls = 0;
   let commCalls = 0;
   let outboxCalls = 0;
+
+  const LIVE_UNIT_ENV = {
+    RAZORPAY_KEY_ID: 'rzp_live_dummyUnitKey123',
+    RAZORPAY_KEY_SECRET: 'dummy_live_secret_unit_only',
+    RAZORPAY_WEBHOOK_SECRET: 'dummy_live_webhook_unit_only',
+    VERCEL_ENV: 'production'
+  };
+
+  // Live Mode order creation inserts pending registration and never exposes secret
+  const liveDb = makeFakeSupabase();
+  const liveOrderRes = await createRazorpayOrderForRegistration(
+    {
+      fullName: 'Live Unit Student',
+      email: 'live.unit@example.com',
+      phone: '9876543210',
+      domain: 'Web Development',
+      mode: 'Online',
+      planName: 'Internship Program',
+      couponCode: 'SANTA349',
+      internshipDuration: '1 Month'
+    },
+    {
+      client: liveDb,
+      fetchImpl: async () => ({
+        ok: true,
+        json: async () => ({ id: 'order_LiveUnit001', amount: 34900, currency: 'INR', status: 'created' })
+      }),
+      env: LIVE_UNIT_ENV
+    }
+  );
+  assert.equal(liveOrderRes.ok, true);
+  assert.equal(liveOrderRes.testMode, false);
+  assert.equal(liveOrderRes.simulatedDb, false);
+  assert.equal(liveOrderRes.serverPrice, 349);
+  assert.equal(liveDb.registrations.length, 1);
+  assert.equal(liveDb.registrations[0].status, 'Pending');
+  assert.equal(liveDb.registrations[0].payment_completed, false);
+  assert.equal(JSON.stringify(liveOrderRes).includes(LIVE_UNIT_ENV.RAZORPAY_KEY_SECRET), false);
+
+  // Failed/cancelled payment NEVER activates account, NEVER calls approval RPC, NEVER credits commissions
+  const liveFail = await updateRazorpayPaymentStatus(
+    { registrationId: liveOrderRes.registrationId, status: 'failed', reason: 'Bank declined' },
+    { client: liveDb, env: LIVE_UNIT_ENV }
+  );
+  assert.equal(liveFail.ok, true);
+  assert.equal(liveDb.registrations[0].payment_completed, false);
+  assert.equal(liveDb.registrations[0].status, 'Pending');
+  assert.equal(liveDb.rpcCalls.length, 0);
 
   // 1. First webhook triggers approval RPC + commission + offer letter dispatch
   const res1 = await handleRazorpayWebhook(

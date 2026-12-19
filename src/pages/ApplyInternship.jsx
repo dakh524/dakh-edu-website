@@ -62,7 +62,7 @@ const ApplyInternship = () => {
   const [appliedCouponCode, setAppliedCouponCode] = useState(initialCouponParam);
   const [couponError, setCouponError] = useState('');
 
-  // Online Payment Method: 'razorpay' (Test Mode Standard Checkout) | 'manual_utr' (Fallback)
+  // Online Payment Method: 'razorpay' (Standard Checkout) | 'manual_utr' (Fallback)
   const [paymentOption, setPaymentOption] = useState('razorpay');
   const [paymentBanner, setPaymentBanner] = useState(null); // { tone, title, message }
 
@@ -370,13 +370,13 @@ const ApplyInternship = () => {
     const finalDepartment = (isOtherDept ? customDepartment.trim() : formData.department) || 'Other';
 
     // =========================================================================
-    // PATH A: Razorpay Standard Checkout (Test Mode, Server-Calculated Amount)
+    // PATH A: Razorpay Standard Checkout (Server-Calculated Amount)
     // =========================================================================
     if (!isFreeRegistration && paymentOption === 'razorpay') {
       setIsSubmitting(true);
       setPaymentBanner({
         tone: 'info',
-        title: 'Initializing Razorpay Test Checkout...',
+        title: 'Initializing Razorpay Secure Checkout...',
         message: 'Creating a secure server-verified order for your registration.'
       });
 
@@ -438,7 +438,7 @@ const ApplyInternship = () => {
           amount: orderJson.amountPaise,
           currency: orderJson.currency || 'INR',
           name: 'DAKH Edu Solutions',
-          description: `${effectiveDomain} (${mode}) — Test Mode`,
+          description: `${effectiveDomain} (${mode})${orderJson.testMode ? ' — Test Mode' : ''}`,
           order_id: orderJson.orderId,
           prefill: {
             name: formData.fullName,
@@ -1289,8 +1289,8 @@ const ApplyInternship = () => {
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <span className="font-black text-sm text-gray-900">Pay Online (Razorpay)</span>
-                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-extrabold uppercase">
-                                Test Mode
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-extrabold uppercase">
+                                Instant
                               </span>
                             </div>
                             <p className="text-[11px] text-gray-500 font-medium mt-0.5">
@@ -1364,7 +1364,7 @@ const ApplyInternship = () => {
                         <div className="bg-gradient-to-br from-purple-50 via-white to-indigo-50/70 border-2 border-purple-200 p-5 sm:p-6 rounded-2xl text-center space-y-3 shadow-xs">
                           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-purple-100 text-purple-800 text-[11px] font-extrabold uppercase tracking-wider">
                             <ShieldCheck className="w-3.5 h-3.5" />
-                            Razorpay Secure Checkout • Test Mode Only
+                            Razorpay Secure Checkout • Instant Verification
                           </div>
 
                           <div className="text-4xl sm:text-5xl font-black text-gray-900 flex items-center justify-center gap-2">
@@ -1473,7 +1473,7 @@ const ApplyInternship = () => {
                     {isSubmitting
                       ? 'PROCESSING...'
                       : !isFreeRegistration && paymentOption === 'razorpay'
-                        ? `PAY ₹${finalPrice} WITH RAZORPAY (TEST) →`
+                        ? `PAY ₹${finalPrice} WITH RAZORPAY →`
                         : 'SUBMIT REGISTRATION →'}
                   </button>
 

@@ -12,9 +12,9 @@ const SIMULATED_PROCESSED_PAYMENTS = new Map();
 
 /**
  * Reads Razorpay backend credentials strictly from server environment variables.
- * Enforces TEST MODE ONLY (rzp_test_*) — live keys (rzp_live_*) are blocked!
+ * Supports Production Live Mode (rzp_live_*) and Test Mode (rzp_test_*).
  */
-export function getRazorpayTestConfig(env = process.env) {
+export function getRazorpayConfig(env = process.env) {
   const keyId = String(env.RAZORPAY_KEY_ID || '').trim();
   const keySecret = String(env.RAZORPAY_KEY_SECRET || '').trim();
   const webhookSecret = String(env.RAZORPAY_WEBHOOK_SECRET || '').trim();
@@ -28,13 +28,14 @@ export function getRazorpayTestConfig(env = process.env) {
     };
   }
 
-  // Strict Test Mode enforcement — NEVER allow live payments in this phase
-  if (!keyId.startsWith('rzp_test_')) {
+  const isLive = keyId.startsWith('rzp_live_');
+  const isTest = keyId.startsWith('rzp_test_');
+  if (!isLive && !isTest) {
     return {
       ok: false,
-      statusCode: 403,
-      code: 'LIVE_MODE_DISABLED',
-      error: 'Live Razorpay keys are blocked. Only Test Mode (rzp_test_*) is enabled.'
+      statusCode: 400,
+      code: 'INVALID_KEY_PREFIX',
+      error: 'Invalid Razorpay Key ID format. Expected rzp_live_* or rzp_test_*.'
     };
   }
 
@@ -43,9 +44,13 @@ export function getRazorpayTestConfig(env = process.env) {
     keyId,
     keySecret,
     webhookSecret,
-    testMode: true
+    mode: isLive ? 'live' : 'test',
+    testMode: isTest
   };
 }
+
+// Backward-compatible alias
+export const getRazorpayTestConfig = getRazorpayConfig;
 
 /**
  * Guard: Never write Razorpay Test Mode payment data to Production deployment DB.
@@ -142,7 +147,7 @@ export async function createRazorpayOrderForRegistration(
   body,
   { client = supabaseAdmin, fetchImpl = fetch, env = process.env, priceEvaluator = computeServerRegistrationPrice } = {}
 ) {
-  const cfg = getRazorpayTestConfig(env);
+  const cfg = getRazorpayConfig(env);
   if (!cfg.ok) return cfg;
   const iso = assertTestModeDbIsolation(cfg, env);
   if (!iso.ok) return iso;
@@ -530,7 +535,7 @@ export async function verifyAndCaptureRazorpayPayment(
     commissionCreditor = creditCommissionForApprovedRegistration
   } = {}
 ) {
-  const cfg = getRazorpayTestConfig(env);
+  const cfg = getRazorpayConfig(env);
   if (!cfg.ok) return cfg;
   const iso = assertTestModeDbIsolation(cfg, env);
   if (!iso.ok) return iso;
@@ -836,7 +841,7 @@ export async function handleRazorpayWebhook(
     forceLiveForUnitTest = false
   } = {}
 ) {
-  const cfg = getRazorpayTestConfig(env);
+  const cfg = getRazorpayConfig(env);
   if (!cfg.ok) return cfg;
   const iso = assertTestModeDbIsolation(cfg, env);
   if (!iso.ok) return iso;
