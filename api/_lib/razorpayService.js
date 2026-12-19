@@ -39,6 +39,16 @@ export function getRazorpayConfig(env = process.env) {
     };
   }
 
+  // Strict Production guard: Vercel Production accepts ONLY Live Mode (rzp_live_*) credentials
+  if (isTest && String(env.VERCEL_ENV || '').toLowerCase() === 'production') {
+    return {
+      ok: false,
+      statusCode: 403,
+      code: 'TEST_MODE_DISABLED_IN_PRODUCTION',
+      error: 'Production accepts only Razorpay Live Mode (rzp_live_*) credentials.'
+    };
+  }
+
   return {
     ok: true,
     keyId,

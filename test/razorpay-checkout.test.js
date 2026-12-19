@@ -164,6 +164,12 @@ test('getRazorpayConfig supports Live Mode (rzp_live_*) and Test Mode (rzp_test_
   assert.equal(ok.mode, 'test');
   assert.equal(ok.testMode, true);
   assert.equal(ok.keyId, TEST_ENV.RAZORPAY_KEY_ID);
+
+  // Production accepts ONLY Live Mode (rzp_live_*) credentials
+  const testOnProd = getRazorpayConfig({ ...TEST_ENV, VERCEL_ENV: 'production' });
+  assert.equal(testOnProd.ok, false);
+  assert.equal(testOnProd.statusCode, 403);
+  assert.equal(testOnProd.code, 'TEST_MODE_DISABLED_IN_PRODUCTION');
 });
 
 test('HMAC-SHA256 signature verification validates authentic signatures and rejects tampering', () => {
