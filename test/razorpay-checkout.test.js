@@ -620,6 +620,73 @@ test('Automated live offer letter delivery pipeline approves once, prevents dupl
   assert.equal(resFail.offerLetterDelivery.status, 'failed');
 });
 
+test('Stateless cold-lambda verification works across separate serverless requests without shared memory', async () => {
+  const coldRegId = 'sim_cold-lambda-uuid-999';
+  const coldOrderId = 'order_ColdLambda999';
+  const coldPayId = 'pay_ColdLambda999';
+  const fakeDb = makeFakeSupabase(); // Completely empty DB; coldRegId is NOT in memory!
+
+  let orderApiFetched = false;
+  const fakeFetch = async (url) => {
+    if (url.endsWith(`/payments/${coldPayId}`)) {
+      return {
+        ok: true,
+        json: async () => ({
+          id: coldPayId,
+          order_id: coldOrderId,
+          amount: 34900,
+          currency: 'INR',
+          status: 'captured',
+          method: 'upi',
+          notes: {} // Simulates Razorpay payment without copied notes
+        })
+      };
+    }
+    if (url.endsWith(`/orders/${coldOrderId}`)) {
+      orderApiFetched = true;
+      return {
+        ok: true,
+        json: async () => ({
+          id: coldOrderId,
+          amount: 34900,
+          currency: 'INR',
+          notes: {
+            registration_id: coldRegId,
+            student_email: 'cold@example.com',
+            domain: 'Web Development',
+            coupon: 'SANTA349',
+            referral_code: 'DAKH-COLD-REF',
+            expected_paise: '34900'
+          }
+        })
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const sig = crypto
+    .createHmac('sha256', TEST_ENV.RAZORPAY_KEY_SECRET)
+    .update(`${coldOrderId}|${coldPayId}`)
+    .digest('hex');
+
+  const res = await verifyAndCaptureRazorpayPayment(
+    {
+      registrationId: coldRegId,
+      razorpayOrderId: coldOrderId,
+      razorpayPaymentId: coldPayId,
+      razorpaySignature: sig
+    },
+    { client: fakeDb, fetchImpl: fakeFetch, env: { ...TEST_ENV, VERCEL_ENV: 'preview' } }
+  );
+
+  assert.equal(res.ok, true);
+  assert.equal(orderApiFetched, true);
+  assert.equal(res.offerLetterDelivery.simulated, true);
+  assert.equal(res.offerLetterDelivery.dbWriteSkipped, true);
+  assert.equal(res.registration.referral_code, 'DAKH-COLD-REF');
+  assert.equal(fakeDb.dbWriteCount, 0);
+});
+
 test('Security & Architecture invariants: 12 Vercel API functions and zero Razorpay secrets in frontend src/', () => {
   const apiFiles = fs
     .readdirSync(path.join(ROOT, 'api'))

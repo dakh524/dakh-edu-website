@@ -636,9 +636,32 @@ export async function verifyAndCaptureRazorpayPayment(
     return { ok: false, statusCode: 502, error: 'Could not verify payment status with Razorpay.' };
   }
 
+  // Stateless cross-lambda fallback: if cold serverless instance lacks in-memory record & payment.notes,
+  // fetch authoritative Razorpay Order object to verify amount & registration_id binding without shared memory.
+  let orderNotes = paymentObj?.notes || {};
+  let orderAmountPaise = Number(orderNotes?.expected_paise || 0);
+  if (cfg.testMode && !registration.plan_price && !orderAmountPaise) {
+    const ordRes = await fetchImpl(`${RAZORPAY_API_BASE}/orders/${encodeURIComponent(razorpayOrderId)}`, {
+      method: 'GET',
+      headers: {
+        Authorization: buildBasicAuthHeader(cfg.keyId, cfg.keySecret)
+      }
+    });
+    const ordObj = await ordRes.json().catch(() => ({}));
+    if (ordRes.ok && ordObj?.id) {
+      orderNotes = { ...(ordObj.notes || {}), ...orderNotes };
+      orderAmountPaise = Number(ordObj.amount || ordObj.notes?.expected_paise || 0);
+    }
+  }
+
+  // Stateless registration_id <-> order_id binding check
+  if (orderNotes?.registration_id && String(orderNotes.registration_id) !== String(registrationId)) {
+    return { ok: false, statusCode: 400, code: 'ORDER_MISMATCH', error: 'Order registration ID does not match.' };
+  }
+
   const expectedPaise = registration.plan_price
     ? Math.round((Number(registration.plan_price) || 0) * 100)
-    : Number(paymentObj?.notes?.expected_paise || paymentObj.amount || 0);
+    : Number(orderAmountPaise || paymentObj.amount || 0);
   if (paymentObj.order_id !== razorpayOrderId) {
     return { ok: false, statusCode: 400, code: 'ORDER_MISMATCH', error: 'Payment does not belong to this order.' };
   }
@@ -687,13 +710,13 @@ export async function verifyAndCaptureRazorpayPayment(
   }
 
   // Enrich simulated registration with Razorpay notes when lambda cold-started
-  if (cfg.testMode && !registration.email && paymentObj?.notes) {
+  if (cfg.testMode && !registration.email) {
     registration = {
       ...registration,
-      email: paymentObj.notes.student_email || 'test@example.com',
-      domain: paymentObj.notes.domain || 'Internship',
+      email: orderNotes?.student_email || paymentObj?.email || 'test@example.com',
+      domain: orderNotes?.domain || 'Internship',
       plan_price: String(Math.round(expectedPaise / 100)),
-      referral_code: paymentObj.notes.referral_code || null
+      referral_code: orderNotes?.referral_code || null
     };
   }
 
