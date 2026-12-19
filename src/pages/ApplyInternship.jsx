@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Globe, Building, Calendar, Clock, AlertCircle, CheckCircle2, ArrowRight, Tag, Users, X } from 'lucide-react';
+import { Globe, Building, Calendar, Clock, AlertCircle, CheckCircle2, ArrowRight, Tag, Users, X, CreditCard, ShieldCheck, Loader2, QrCode } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { DEFAULT_PRICING_CONFIG, fetchLivePricingConfig, applyCouponCode } from '../utils/pricingUtils';
 import Navbar from '../components/Navbar';
@@ -61,6 +61,30 @@ const ApplyInternship = () => {
   const [couponInput, setCouponInput] = useState(initialCouponParam);
   const [appliedCouponCode, setAppliedCouponCode] = useState(initialCouponParam);
   const [couponError, setCouponError] = useState('');
+
+  // Online Payment Method: 'razorpay' (Test Mode Standard Checkout) | 'manual_utr' (Fallback)
+  const [paymentOption, setPaymentOption] = useState('razorpay');
+  const [paymentBanner, setPaymentBanner] = useState(null); // { tone, title, message }
+
+  const loadRazorpayCheckoutScript = () =>
+    new Promise((resolve) => {
+      if (typeof window !== 'undefined' && window.Razorpay) {
+        resolve(true);
+        return;
+      }
+      const existing = document.querySelector('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
+      if (existing) {
+        existing.addEventListener('load', () => resolve(Boolean(window.Razorpay)), { once: true });
+        existing.addEventListener('error', () => resolve(false), { once: true });
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+      script.async = true;
+      script.onload = () => resolve(Boolean(window.Razorpay));
+      script.onerror = () => resolve(false);
+      document.body.appendChild(script);
+    });
 
   useEffect(() => {
     let active = true;
@@ -345,6 +369,207 @@ const ApplyInternship = () => {
 
     const finalDepartment = (isOtherDept ? customDepartment.trim() : formData.department) || 'Other';
 
+    // =========================================================================
+    // PATH A: Razorpay Standard Checkout (Test Mode, Server-Calculated Amount)
+    // =========================================================================
+    if (!isFreeRegistration && paymentOption === 'razorpay') {
+      setIsSubmitting(true);
+      setPaymentBanner({
+        tone: 'info',
+        title: 'Initializing Razorpay Test Checkout...',
+        message: 'Creating a secure server-verified order for your registration.'
+      });
+
+      try {
+        const sdkLoaded = await loadRazorpayCheckoutScript();
+        if (!sdkLoaded || !window.Razorpay) {
+          setPaymentBanner({
+            tone: 'error',
+            title: 'Could not load Razorpay Checkout',
+            message: 'Please check your internet connection, retry, or switch to Manual UPI / UTR below.'
+          });
+          setIsSubmitting(false);
+          return;
+        }
+
+        const registrationId = crypto.randomUUID
+          ? crypto.randomUUID()
+          : Math.random().toString(36).substring(2) + Date.now().toString(36);
+
+        const orderRes = await fetch('/api/registration-ack', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'razorpay_create_order',
+            registrationId,
+            fullName: formData.fullName,
+            email: formData.email,
+            phone: formData.phone,
+            college: formData.college,
+            department: finalDepartment,
+            yearOfStudy: formData.year,
+            domain: effectiveDomain,
+            mode,
+            planName: finalPlanName,
+            couponCode: isCouponApplied ? couponResult.coupon.code : '',
+            referralCode: formData.referral.trim() || null,
+            internshipDuration: computedSchedule.durationLabel || null,
+            startDate: computedSchedule.startDateFormatted || null,
+            endDate: computedSchedule.endDateFormatted || null
+          })
+        });
+
+        const orderJson = await orderRes.json().catch(() => ({}));
+        if (!orderRes.ok || !orderJson.success || !orderJson.orderId || !orderJson.keyId) {
+          setPaymentBanner({
+            tone: 'error',
+            title: 'Order Creation Failed',
+            message: orderJson.error || 'Unable to start Razorpay checkout. You can retry or use Manual UPI / UTR.'
+          });
+          setIsSubmitting(false);
+          return;
+        }
+
+        const createdRegId = orderJson.registrationId || registrationId;
+        let paymentHandled = false;
+
+        const rzp = new window.Razorpay({
+          key: orderJson.keyId,
+          amount: orderJson.amountPaise,
+          currency: orderJson.currency || 'INR',
+          name: 'DAKH Edu Solutions',
+          description: `${effectiveDomain} (${mode}) — Test Mode`,
+          order_id: orderJson.orderId,
+          prefill: {
+            name: formData.fullName,
+            email: formData.email,
+            contact: formData.phone
+          },
+          notes: {
+            registration_id: createdRegId,
+            domain: effectiveDomain,
+            mode
+          },
+          theme: {
+            color: '#6d28d9'
+          },
+          modal: {
+            ondismiss: async () => {
+              if (paymentHandled) return;
+              paymentHandled = true;
+              await fetch('/api/registration-ack', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  action: 'razorpay_mark_status',
+                  registrationId: createdRegId,
+                  status: 'cancelled',
+                  reason: 'Checkout modal closed by user'
+                })
+              }).catch(() => {});
+              setPaymentBanner({
+                tone: 'warning',
+                title: 'Payment Cancelled',
+                message: 'You closed the Razorpay checkout window before completing payment. You can try again or switch to Manual UPI / UTR.'
+              });
+              setIsSubmitting(false);
+            }
+          },
+          handler: async (response) => {
+            paymentHandled = true;
+            setPaymentBanner({
+              tone: 'info',
+              title: 'Verifying Payment...',
+              message: 'Confirming cryptographic signature and captured status with Razorpay.'
+            });
+            try {
+              const verifyRes = await fetch('/api/registration-ack', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  action: 'razorpay_verify_payment',
+                  registrationId: createdRegId,
+                  razorpayOrderId: response.razorpay_order_id,
+                  razorpayPaymentId: response.razorpay_payment_id,
+                  razorpaySignature: response.razorpay_signature
+                })
+              });
+              const verifyJson = await verifyRes.json().catch(() => ({}));
+              if (!verifyRes.ok || !verifyJson.success) {
+                setPaymentBanner({
+                  tone: 'error',
+                  title: 'Payment Verification Pending / Failed',
+                  message: verifyJson.error || 'Payment could not be verified yet. If money was debited, contact +91 8778317180 with your Payment ID.'
+                });
+                setIsSubmitting(false);
+                return;
+              }
+
+              setCredentials({
+                email: formData.email,
+                intern_number: 'Issued upon approval',
+                registration_id: createdRegId,
+                payment_completed: true,
+                utr_number: verifyJson.paymentId || response.razorpay_payment_id
+              });
+              setAckEmailQueued(true);
+
+              const couponLine = isCouponApplied ? `\nCoupon Applied: ${couponResult.coupon.code} (-₹${couponResult.discountAmount})` : '';
+              const referralLine = formData.referral.trim() ? `\nReferral Code: ${formData.referral.trim()}` : '';
+              const whatsappMessage = `Hi DAKH Team, I have registered for the Internship.\n\nName: ${formData.fullName}\nCollege: ${formData.college}\nDepartment: ${finalDepartment}\nYear: ${formData.year}\nDomain: ${effectiveDomain}\nPlan: ${finalPlanName}\nMode: ${mode}\nDuration: ${computedSchedule.durationLabel}\nSchedule: ${computedSchedule.startDateFormatted} to ${computedSchedule.endDateFormatted}${couponLine}${referralLine}\nAmount Paid: ₹${orderJson.serverPrice}\nPayment Gateway: Razorpay (Verified)\nPayment ID: ${verifyJson.paymentId || response.razorpay_payment_id}\nPhone: ${formData.phone}\nEmail: ${formData.email}`;
+              setSubmittedWhatsappUrl(`https://wa.me/918778317180?text=${encodeURIComponent(whatsappMessage)}`);
+              setPaymentBanner(null);
+              setIsSubmitted(true);
+            } catch (verErr) {
+              setPaymentBanner({
+                tone: 'error',
+                title: 'Verification Error',
+                message: verErr.message || 'Network error while verifying payment. Please contact support.'
+              });
+            } finally {
+              setIsSubmitting(false);
+            }
+          }
+        });
+
+        rzp.on('payment.failed', async (failEvent) => {
+          paymentHandled = true;
+          const failDesc = failEvent?.error?.description || 'Payment failed at gateway.';
+          await fetch('/api/registration-ack', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'razorpay_mark_status',
+              registrationId: createdRegId,
+              status: 'failed',
+              reason: failDesc
+            })
+          }).catch(() => {});
+          setPaymentBanner({
+            tone: 'error',
+            title: 'Payment Failed',
+            message: `${failDesc} You can retry with Razorpay or switch to Manual UPI / UTR.`
+          });
+          setIsSubmitting(false);
+        });
+
+        rzp.open();
+        return;
+      } catch (err) {
+        console.error('Razorpay checkout error:', err);
+        setPaymentBanner({
+          tone: 'error',
+          title: 'Payment Error',
+          message: err.message || 'Unable to open Razorpay checkout. Please retry or use Manual UPI / UTR.'
+        });
+        setIsSubmitting(false);
+        return;
+      }
+    }
+
+    // =========================================================================
+    // PATH B: Free ₹0 Registration OR Manual UPI / UTR Fallback
+    // =========================================================================
     if (!isFreeRegistration) {
       if (!formData.utr || !formData.utr.trim()) {
         alert("Transaction ID / UTR number is mandatory. Please enter your UPI / Bank reference ID to proceed.");
@@ -1043,90 +1268,213 @@ const ApplyInternship = () => {
                       </p>
                     </div>
                   ) : (
-                    <>
-                      <div className="bg-[#ffce00] p-6 rounded-2xl flex flex-col items-center justify-center text-center mt-4 shadow-sm">
-                        <div className="font-black text-lg tracking-wider mb-2">PAY INTERNSHIP FEE (OPTIONAL NOW)</div>
-                        <p className="text-xs text-gray-800 font-semibold mb-3 max-w-md">
-                          You can pay now via UPI or QR code, or submit your registration first and complete payment details later.
-                        </p>
-                        <div className="mb-3 px-3.5 py-1 bg-white/80 text-gray-900 font-bold text-xs rounded-full uppercase tracking-wider shadow-xs flex items-center gap-1.5">
-                          <span>{isOffline ? '🏢' : '🌐'}</span>
-                          <span>
-                            {mode} Mode • {isCouponApplied ? `${couponResult.coupon.code} Applied ₹${finalPrice}` : `${offerBadgeText} ₹${basePrice}`}
-                          </span>
-                        </div>
-                        <div className="bg-white p-3 rounded-xl shadow-md mb-4">
-                          <img src={qrCodeUrl} alt="UPI QR Code" className="w-40 h-40 object-contain" />
-                        </div>
-                        <div className="text-sm font-bold text-gray-800 uppercase tracking-widest mb-1">Payee Name</div>
-                        <div className="text-xl font-black text-gray-900 mb-4">Mr DHIVAKAR B</div>
-                        
-                        <div className="text-sm font-bold text-gray-800 uppercase tracking-widest mb-1">UPI ID</div>
-                        <div className="text-lg font-bold text-gray-900 mb-6 bg-white/50 px-4 py-1 rounded-full">dhivakar.9640@waaxis</div>
-                        
-                        <div className="text-sm font-bold text-gray-800 uppercase tracking-widest mb-1">Selected Fee ({mode})</div>
-                        <div className="text-5xl font-black text-gray-900 flex items-center justify-center gap-2">
-                          {isCouponApplied && basePrice > finalPrice && (
-                            <span className="text-2xl text-gray-600 line-through font-bold">₹{basePrice}</span>
-                          )}
-                          <div className="flex items-center gap-1 text-gray-900">
-                            <span>₹</span>{finalPrice}
+                    <div className="space-y-4 mt-4">
+                      {/* Payment Method Selector (Mobile-Friendly) */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPaymentOption('razorpay');
+                            setPaymentBanner(null);
+                          }}
+                          className={`p-4 rounded-2xl border-2 text-left transition-all cursor-pointer flex items-start gap-3 ${
+                            paymentOption === 'razorpay'
+                              ? 'border-purple-600 bg-purple-50/70 shadow-sm ring-2 ring-purple-100'
+                              : 'border-gray-200 bg-white hover:border-purple-300'
+                          }`}
+                        >
+                          <div className={`p-2 rounded-xl shrink-0 ${paymentOption === 'razorpay' ? 'bg-purple-600 text-white' : 'bg-slate-100 text-slate-600'}`}>
+                            <CreditCard className="w-4 h-4" />
                           </div>
-                        </div>
-                        {isCouponApplied && (
-                          <div className="mt-2 text-xs font-black text-emerald-900 bg-emerald-300/80 px-3 py-1 rounded-full uppercase tracking-wider">
-                            {couponResult.message}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-black text-sm text-gray-900">Pay Online (Razorpay)</span>
+                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-extrabold uppercase">
+                                Test Mode
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-gray-500 font-medium mt-0.5">
+                              UPI, Cards, NetBanking &amp; Wallets • Instant verification
+                            </p>
                           </div>
-                        )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPaymentOption('manual_utr');
+                            setPaymentBanner(null);
+                          }}
+                          className={`p-4 rounded-2xl border-2 text-left transition-all cursor-pointer flex items-start gap-3 ${
+                            paymentOption === 'manual_utr'
+                              ? 'border-yellow-500 bg-yellow-50/70 shadow-sm ring-2 ring-yellow-100'
+                              : 'border-gray-200 bg-white hover:border-yellow-400'
+                          }`}
+                        >
+                          <div className={`p-2 rounded-xl shrink-0 ${paymentOption === 'manual_utr' ? 'bg-yellow-500 text-gray-900' : 'bg-slate-100 text-slate-600'}`}>
+                            <QrCode className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="font-black text-sm text-gray-900">Manual UPI / UTR</div>
+                            <p className="text-[11px] text-gray-500 font-medium mt-0.5">
+                              Scan QR code &amp; enter 12-digit UTR (Fallback)
+                            </p>
+                          </div>
+                        </button>
                       </div>
 
-                      <div className="mt-2">
-                        <label className="block text-xs font-bold text-gray-700 mb-1">
-                          Transaction ID / UTR No. <span className="text-rose-500 font-extrabold">* (Required)</span>
-                        </label>
-                        <input 
-                          type="text" 
-                          name="utr" 
-                          required 
-                          placeholder="Enter 12-digit UPI / UTR Transaction ID *" 
-                          value={formData.utr} 
-                          onChange={(e) => {
-                            handleChange(e);
-                            if (e.target.value.trim().length > 3) {
-                              setFormData(prev => ({ ...prev, utr: e.target.value, paymentCompleted: true }));
-                            }
-                          }} 
-                          className="w-full border-2 border-gray-300 rounded-xl p-3 text-gray-900 font-medium focus:border-purple-500 focus:outline-none" 
-                        />
-                      </div>
-                      
-                      <div className="p-4 border-2 border-gray-300 rounded-xl bg-gray-50 flex items-center gap-3">
-                        <input 
-                          type="checkbox" 
-                          id="paymentCompleted" 
-                          name="paymentCompleted"
-                          required
-                          checked={formData.paymentCompleted} 
-                          onChange={handleChange} 
-                          className="w-5 h-5 accent-purple-600"
-                        />
-                        <label htmlFor="paymentCompleted" className="font-bold text-gray-800 cursor-pointer text-sm">
-                          I have completed the payment of ₹{finalPrice} via QR code / UPI. *
-                        </label>
-                      </div>
-                    </>
+                      {/* Payment Status Banner (Info / Failed / Cancelled) */}
+                      {paymentBanner && (
+                        <div
+                          className={`p-4 rounded-2xl border text-xs sm:text-sm font-semibold flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                            paymentBanner.tone === 'error'
+                              ? 'bg-rose-50 border-rose-200 text-rose-800'
+                              : paymentBanner.tone === 'warning'
+                                ? 'bg-amber-50 border-amber-200 text-amber-900'
+                                : 'bg-purple-50 border-purple-200 text-purple-900'
+                          }`}
+                        >
+                          <div className="flex items-start gap-2.5">
+                            {paymentBanner.tone === 'info' ? (
+                              <Loader2 className="w-4 h-4 animate-spin shrink-0 mt-0.5" />
+                            ) : (
+                              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                            )}
+                            <div>
+                              <div className="font-extrabold">{paymentBanner.title}</div>
+                              <div className="text-xs opacity-90 mt-0.5">{paymentBanner.message}</div>
+                            </div>
+                          </div>
+                          {paymentBanner.tone !== 'info' && paymentOption === 'razorpay' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPaymentOption('manual_utr');
+                                setPaymentBanner(null);
+                              }}
+                              className="px-3 py-1.5 rounded-xl bg-white border border-current text-xs font-extrabold shrink-0 cursor-pointer"
+                            >
+                              Use Manual UPI
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {paymentOption === 'razorpay' ? (
+                        <div className="bg-gradient-to-br from-purple-50 via-white to-indigo-50/70 border-2 border-purple-200 p-5 sm:p-6 rounded-2xl text-center space-y-3 shadow-xs">
+                          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-purple-100 text-purple-800 text-[11px] font-extrabold uppercase tracking-wider">
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                            Razorpay Secure Checkout • Test Mode Only
+                          </div>
+
+                          <div className="text-4xl sm:text-5xl font-black text-gray-900 flex items-center justify-center gap-2">
+                            {isCouponApplied && basePrice > finalPrice && (
+                              <span className="text-2xl text-gray-400 line-through font-bold">₹{basePrice}</span>
+                            )}
+                            <span>₹{finalPrice}</span>
+                          </div>
+
+                          <div className="text-xs font-bold text-gray-600">
+                            {mode} Mode • {isCouponApplied ? `${couponResult.coupon.code} Applied (Save ₹${couponResult.discountAmount})` : offerBadgeText}
+                          </div>
+
+                          <p className="text-[11px] text-gray-500 max-w-md mx-auto leading-relaxed">
+                            Final amount is verified on our server before opening Razorpay Checkout. No UTR entry required — your payment is verified automatically.
+                          </p>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="bg-[#ffce00] p-6 rounded-2xl flex flex-col items-center justify-center text-center shadow-sm">
+                            <div className="font-black text-lg tracking-wider mb-2">PAY INTERNSHIP FEE (MANUAL UPI)</div>
+                            <p className="text-xs text-gray-800 font-semibold mb-3 max-w-md">
+                              Scan the QR code below using any UPI app and enter your 12-digit UTR / Transaction ID.
+                            </p>
+                            <div className="mb-3 px-3.5 py-1 bg-white/80 text-gray-900 font-bold text-xs rounded-full uppercase tracking-wider shadow-xs flex items-center gap-1.5">
+                              <span>{isOffline ? '🏢' : '🌐'}</span>
+                              <span>
+                                {mode} Mode • {isCouponApplied ? `${couponResult.coupon.code} Applied ₹${finalPrice}` : `${offerBadgeText} ₹${basePrice}`}
+                              </span>
+                            </div>
+                            <div className="bg-white p-3 rounded-xl shadow-md mb-4">
+                              <img src={qrCodeUrl} alt="UPI QR Code" className="w-40 h-40 object-contain" />
+                            </div>
+                            <div className="text-sm font-bold text-gray-800 uppercase tracking-widest mb-1">Payee Name</div>
+                            <div className="text-xl font-black text-gray-900 mb-4">Mr DHIVAKAR B</div>
+
+                            <div className="text-sm font-bold text-gray-800 uppercase tracking-widest mb-1">UPI ID</div>
+                            <div className="text-lg font-bold text-gray-900 mb-6 bg-white/50 px-4 py-1 rounded-full">dhivakar.9640@waaxis</div>
+
+                            <div className="text-sm font-bold text-gray-800 uppercase tracking-widest mb-1">Selected Fee ({mode})</div>
+                            <div className="text-5xl font-black text-gray-900 flex items-center justify-center gap-2">
+                              {isCouponApplied && basePrice > finalPrice && (
+                                <span className="text-2xl text-gray-600 line-through font-bold">₹{basePrice}</span>
+                              )}
+                              <div className="flex items-center gap-1 text-gray-900">
+                                <span>₹</span>{finalPrice}
+                              </div>
+                            </div>
+                            {isCouponApplied && (
+                              <div className="mt-2 text-xs font-black text-emerald-900 bg-emerald-300/80 px-3 py-1 rounded-full uppercase tracking-wider">
+                                {couponResult.message}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="mt-2">
+                            <label className="block text-xs font-bold text-gray-700 mb-1">
+                              Transaction ID / UTR No. <span className="text-rose-500 font-extrabold">* (Required)</span>
+                            </label>
+                            <input
+                              type="text"
+                              name="utr"
+                              required
+                              placeholder="Enter 12-digit UPI / UTR Transaction ID *"
+                              value={formData.utr}
+                              onChange={(e) => {
+                                handleChange(e);
+                                if (e.target.value.trim().length > 3) {
+                                  setFormData(prev => ({ ...prev, utr: e.target.value, paymentCompleted: true }));
+                                }
+                              }}
+                              className="w-full border-2 border-gray-300 rounded-xl p-3 text-gray-900 font-medium focus:border-purple-500 focus:outline-none"
+                            />
+                          </div>
+
+                          <div className="p-4 border-2 border-gray-300 rounded-xl bg-gray-50 flex items-center gap-3">
+                            <input
+                              type="checkbox"
+                              id="paymentCompleted"
+                              name="paymentCompleted"
+                              required
+                              checked={formData.paymentCompleted}
+                              onChange={handleChange}
+                              className="w-5 h-5 accent-purple-600"
+                            />
+                            <label htmlFor="paymentCompleted" className="font-bold text-gray-800 cursor-pointer text-sm">
+                              I have completed the payment of ₹{finalPrice} via QR code / UPI. *
+                            </label>
+                          </div>
+                        </>
+                      )}
+                    </div>
                   )}
 
                   <button 
                     type="submit" 
                     disabled={isSubmitting}
-                    className={`w-full py-4 text-gray-900 font-black rounded-xl border-b-4 transition-all mt-2 uppercase tracking-wider text-lg shadow-lg flex items-center justify-center gap-2 ${
-                      isSubmitting 
-                        ? 'bg-yellow-300 border-yellow-400 opacity-70 cursor-not-allowed pointer-events-none' 
-                        : 'bg-[#ffce00] hover:bg-[#e6b800] border-yellow-600 hover:translate-y-[2px] hover:border-b-2 cursor-pointer'
+                    className={`w-full py-4 font-black rounded-xl border-b-4 transition-all mt-2 uppercase tracking-wider text-base sm:text-lg shadow-lg flex items-center justify-center gap-2 ${
+                      isSubmitting
+                        ? 'bg-purple-300 text-white border-purple-400 opacity-75 cursor-not-allowed pointer-events-none'
+                        : !isFreeRegistration && paymentOption === 'razorpay'
+                          ? 'bg-gradient-to-r from-[#6d28d9] to-indigo-600 hover:brightness-110 text-white border-purple-900 cursor-pointer'
+                          : 'bg-[#ffce00] hover:bg-[#e6b800] text-gray-900 border-yellow-600 hover:translate-y-[2px] hover:border-b-2 cursor-pointer'
                     }`}
                   >
-                    {isSubmitting ? 'PROCESSING REGISTRATION...' : 'SUBMIT REGISTRATION →'}
+                    {isSubmitting
+                      ? 'PROCESSING...'
+                      : !isFreeRegistration && paymentOption === 'razorpay'
+                        ? `PAY ₹${finalPrice} WITH RAZORPAY (TEST) →`
+                        : 'SUBMIT REGISTRATION →'}
                   </button>
 
                 </form>

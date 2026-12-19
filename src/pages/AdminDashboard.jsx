@@ -2241,20 +2241,52 @@ const AdminDashboard = () => {
                                 <div className="text-slate-500 text-[11px] max-w-[170px] truncate" title={reg.email}>{reg.email}</div>
                               </td>
 
-                              {/* UTR & Payment */}
+                              {/* UTR & Payment (Manual UTR + Razorpay Details) */}
                               <td className="py-3.5 px-4 whitespace-nowrap">
-                                <div className="font-mono text-slate-700 bg-slate-50 border border-slate-200 rounded px-2 py-0.5 text-[11px] w-fit">
-                                  {reg.utr_number || 'PENDING'}
-                                </div>
-                                {reg.payment_completed ? (
-                                  <span className="inline-block mt-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200/50">
-                                    ● Paid
-                                  </span>
-                                ) : (
-                                  <span className="inline-block mt-1 text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200/50">
-                                    ○ Unpaid
-                                  </span>
-                                )}
+                                {(() => {
+                                  const isRzp =
+                                    reg.payment_gateway === 'razorpay' ||
+                                    Boolean(reg.razorpay_order_id || reg.razorpay_payment_id) ||
+                                    String(reg.utr_number || '').startsWith('pay_') ||
+                                    String(reg.utr_number || '').startsWith('RZP_');
+                                  const pStatus = String(reg.payment_status || (reg.payment_completed ? 'paid' : 'pending')).toLowerCase();
+                                  return (
+                                    <div className="space-y-1">
+                                      <div className="flex items-center gap-1.5">
+                                        {isRzp && (
+                                          <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-extrabold uppercase">
+                                            Razorpay{reg.razorpay_method ? ` • ${reg.razorpay_method}` : ''}
+                                          </span>
+                                        )}
+                                        <div className="font-mono text-slate-700 bg-slate-50 border border-slate-200 rounded px-2 py-0.5 text-[11px] w-fit">
+                                          {reg.razorpay_payment_id || reg.utr_number || 'PENDING'}
+                                        </div>
+                                      </div>
+                                      {reg.razorpay_order_id && (
+                                        <div className="font-mono text-[10px] text-slate-400">
+                                          Order: {reg.razorpay_order_id}
+                                        </div>
+                                      )}
+                                      {reg.payment_completed ? (
+                                        <span className="inline-block text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200/50">
+                                          ● {isRzp ? 'Captured (Verified)' : 'Paid'}
+                                        </span>
+                                      ) : pStatus === 'failed' ? (
+                                        <span className="inline-block text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200/60">
+                                          ✕ Failed
+                                        </span>
+                                      ) : pStatus === 'cancelled' ? (
+                                        <span className="inline-block text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200">
+                                          ○ Cancelled
+                                        </span>
+                                      ) : (
+                                        <span className="inline-block text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200/50">
+                                          ○ Pending
+                                        </span>
+                                      )}
+                                    </div>
+                                  );
+                                })()}
                               </td>
 
                               {/* Lifecycle Emails (Ack, Offer, Reminder, Cert) */}
@@ -2289,12 +2321,18 @@ const AdminDashboard = () => {
                                       <span className="font-extrabold text-emerald-700 flex items-center gap-0.5">
                                         <CheckCircle className="w-2.5 h-2.5" /> Sent
                                       </span>
+                                    ) : reg.approval_email_status === 'simulated_test' ? (
+                                      <span className="font-extrabold text-purple-700 flex items-center gap-0.5">
+                                        <CheckCircle className="w-2.5 h-2.5" /> Test Simulated
+                                      </span>
                                     ) : (
                                       <div className="flex items-center gap-1">
-                                        <span className="text-slate-400 font-medium">
-                                          {reg.status === 'Approved'
-                                            ? (reg.approval_email_status === 'deferred' ? 'Later / Skipped' : 'Pending')
-                                            : 'Unapproved'}
+                                        <span className={`font-medium ${reg.approval_email_status === 'failed' ? 'text-rose-600 font-bold' : 'text-slate-400'}`}>
+                                          {reg.approval_email_status === 'failed'
+                                            ? 'Failed'
+                                            : reg.status === 'Approved'
+                                              ? (reg.approval_email_status === 'deferred' ? 'Later / Skipped' : 'Pending')
+                                              : 'Unapproved'}
                                         </span>
                                         {reg.status === 'Approved' && (
                                           <button
@@ -2303,7 +2341,7 @@ const AdminDashboard = () => {
                                             disabled={resendingRegId === reg.id}
                                             className="text-[9px] font-bold text-indigo-700 hover:text-indigo-900 bg-white px-1.5 py-0.2 rounded border border-indigo-200 shadow-2xs"
                                           >
-                                            Send
+                                            {reg.approval_email_status === 'failed' ? 'Retry' : 'Send'}
                                           </button>
                                         )}
                                       </div>
@@ -2770,21 +2808,34 @@ const AdminDashboard = () => {
                                 </span>
                               </div>
                               <div>
-                                <span className="text-slate-400 block font-semibold mb-0.5">Payment UTR / Status</span>
-                                <div className="flex items-center gap-2 mt-0.5">
+                                <span className="text-slate-400 block font-semibold mb-0.5">Payment Gateway / Reference / Status</span>
+                                <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                                  {(viewingDetailReg.payment_gateway === 'razorpay' ||
+                                    viewingDetailReg.razorpay_order_id ||
+                                    String(viewingDetailReg.utr_number || '').startsWith('pay_') ||
+                                    String(viewingDetailReg.utr_number || '').startsWith('RZP_')) && (
+                                    <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-extrabold uppercase">
+                                      Razorpay{viewingDetailReg.razorpay_method ? ` • ${viewingDetailReg.razorpay_method}` : ''}
+                                    </span>
+                                  )}
                                   <span className="font-mono bg-white px-2 py-0.5 rounded border border-slate-200 text-slate-800 font-bold">
-                                    {viewingDetailReg.utr_number || 'PENDING'}
+                                    {viewingDetailReg.razorpay_payment_id || viewingDetailReg.utr_number || 'PENDING'}
                                   </span>
                                   {viewingDetailReg.payment_completed ? (
                                     <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                                      ● Paid
+                                      ● {viewingDetailReg.razorpay_signature_verified ? 'Captured & Verified' : 'Paid'}
                                     </span>
                                   ) : (
                                     <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
-                                      ○ Unpaid
+                                      ○ {viewingDetailReg.payment_status || 'Unpaid'}
                                     </span>
                                   )}
                                 </div>
+                                {viewingDetailReg.razorpay_order_id && (
+                                  <div className="text-[11px] font-mono text-slate-500 mt-1">
+                                    Order ID: {viewingDetailReg.razorpay_order_id}
+                                  </div>
+                                )}
                               </div>
                               {viewingDetailReg.referral_code && (
                                 <div>
@@ -2840,19 +2891,29 @@ const AdminDashboard = () => {
                                       <span className="text-emerald-700 font-bold flex items-center gap-1">
                                         <CheckCircle className="w-3 h-3 text-emerald-600" /> Sent
                                       </span>
+                                    ) : viewingDetailReg.approval_email_status === 'simulated_test' ? (
+                                      <span className="text-purple-700 font-bold flex items-center gap-1">
+                                        <CheckCircle className="w-3 h-3 text-purple-600" /> Test Mode Simulated (No real email)
+                                      </span>
+                                    ) : viewingDetailReg.approval_email_status === 'failed' ? (
+                                      <span className="text-rose-600 font-bold">Delivery Failed — Ready to Retry</span>
                                     ) : (
                                       <span className="text-slate-400 font-semibold">{viewingDetailReg.status === 'Approved' ? 'Pending' : 'Requires Approval'}</span>
                                     )}
                                   </div>
                                 </div>
-                                {viewingDetailReg.status === 'Approved' && (
+                                {viewingDetailReg.status === 'Approved' && viewingDetailReg.approval_email_status !== 'simulated_test' && (
                                   <button
                                     type="button"
                                     onClick={() => handleInstantResendEmail(viewingDetailReg, 'PAYMENT_APPROVED')}
                                     disabled={resendingRegId === viewingDetailReg.id}
                                     className="text-[10px] font-bold text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1 rounded-lg border border-indigo-200"
                                   >
-                                    {viewingDetailReg.approval_email_status === 'sent' ? 'Resend' : 'Send Now'}
+                                    {viewingDetailReg.approval_email_status === 'sent'
+                                      ? 'Resend'
+                                      : viewingDetailReg.approval_email_status === 'failed'
+                                        ? 'Retry Delivery'
+                                        : 'Send Now'}
                                   </button>
                                 )}
                               </div>
